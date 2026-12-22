@@ -5,6 +5,7 @@ import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as config from '../config.js';
+import { isLocal, sameOrigin } from '../guard.js';
 import * as state from '../state.js';
 
 export const id = 'spotify';
@@ -229,19 +230,17 @@ async function finishLogin(query) {
 
 // ---- 路由 ----
 
-// /token 会交出真的 access token，所以只给本机、只给 Claudio 自己的页面：
-// 看对端地址挡局域网，看 Host 挡 DNS rebinding，看 Origin / Sec-Fetch-Site 挡别的网站
+// /token 会交出真的 access token，所以只给本机、只给 Claudio 自己的页面
 const NAVIGATIONS = ['/login', '/callback'];
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  const { host = '', origin } = req.headers;
   const site = req.headers['sec-fetch-site'] ?? 'none';
   const dest = req.headers['sec-fetch-dest'] ?? 'document';
   const isPage = NAVIGATIONS.includes(req.path);
   let error;
-  if (!/^(::1|(::ffff:)?127\.[\d.]+)$/.test(req.socket.remoteAddress) || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)) {
+  if (!isLocal(req)) {
     error = `Spotify 只能在运行 Claudio 的电脑上用，在那台电脑上打开 http://127.0.0.1:${req.socket.localPort}`;
-  } else if (isPage ? dest !== 'document' : !['same-origin', 'none'].includes(site) || (origin && origin !== `http://${host}`)) {
+  } else if (isPage ? dest !== 'document' : !['same-origin', 'none'].includes(site) || !sameOrigin(req)) {
     // 登录和回调是整页跳转（回调就是从 Spotify 跳回来的），跨站是正常的，只是不许嵌进别的页面
     error = '拒绝：请求来自别的网站';
   }

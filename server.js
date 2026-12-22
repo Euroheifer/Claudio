@@ -15,6 +15,7 @@ import { readUserCorpus } from './src/context.js';
 import * as scheduler from './src/scheduler.js';
 import * as tts from './src/tts.js';
 import * as config from './src/config.js';
+import { allowed, isLocal } from './src/guard.js';
 import * as sources from './src/sources/index.js';
 import * as ncm from './src/sources/ncm.js';
 import { localDay } from './src/time.js';
@@ -40,6 +41,10 @@ state.init();
 })();
 
 const app = express();
+app.use((req, res, next) => {
+  if (allowed(req)) return next();
+  res.status(403).json({ error: '拒绝：请求来自别的网站' });
+});
 app.use(express.json({ limit: '256kb' }));
 app.use(express.static(path.join(APP_ROOT, 'public'), { extensions: ['html'] }));
 app.use('/tts', express.static(path.join(DATA_DIR, 'cache/tts')));
@@ -109,6 +114,10 @@ app.get('/api/settings', (_req, res) => {
 });
 
 app.put('/api/settings', (req, res) => {
+  // claudeBin 会被当成程序执行，只有坐在这台电脑前的人能改
+  if (!isLocal(req)) {
+    return res.status(403).json({ error: '设置只能在运行 Claudio 的电脑上改' });
+  }
   try {
     config.update(req.body);
     res.json({ settings: config.view(), ready: sources.active().map(s => s.id) });
@@ -287,7 +296,7 @@ app.post('/api/hook/calendar', async (req, res) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/stream' });
+const wss = new WebSocketServer({ server, path: '/stream', verifyClient: ({ req }) => allowed(req) });
 const clients = new Set();
 
 wss.on('connection', ws => {
