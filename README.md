@@ -38,6 +38,8 @@
 | 「搜歌 晴天」 | 把找到的几首加到播放列表末尾，不打断正在放的 |
 | 「下一首」「上一首」「暂停」「继续」「静音」 | 跟按钮一样，立刻生效 |
 
+播放列表也可以自己改：在 Queue 右边的框里写歌名和歌手，按 ＋ 加到末尾（也能写 `youtube:` 这样的前缀）；点每行右边的 × 删掉那首。
+
 ## 连接音乐
 
 在 Settings 里可以开关来源、调整顺序。找歌时从上往下查，第一个找到的算数。
@@ -185,6 +187,7 @@ test/                  测试
 | GET | `/api/now`、`/api/next` | 正在放的歌、队列 |
 | POST | `/api/plays` | 播放器上报开始放的歌 `{id, name, artists, source}` |
 | GET | `/api/lyrics` | 歌词 `?source=ncm&id=…`；Spotify 的歌还要带 `name`、`artist`、`duration`（毫秒） |
+| POST | `/api/queue/add`、`/api/queue/remove` | 往队列末尾加一首 `{query}`、删一首 `{id}` |
 | POST | `/api/queue/resolve` | 直接指定歌单 `{queries: ["歌名 - 艺人"]}` |
 | GET | `/api/taste`、`/api/plan/today` | 口味文件、今天的安排 |
 | GET、PUT | `/api/settings` | 设置。只能在本机改，密钥不会回传 |

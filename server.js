@@ -290,6 +290,32 @@ app.post('/api/queue/replace', async (req, res) => {
   }
 });
 
+// edited：用户自己动的，不是换了一份新歌单
+function queueEdited(items, removed) {
+  state.setPref('queue', items);
+  broadcast({ type: 'queue', items, edited: true, removed });
+}
+
+app.post('/api/queue/add', async (req, res) => {
+  const { query } = req.body ?? {};
+  if (typeof query !== 'string' || !query.trim()) return res.status(400).json({ error: 'query required' });
+  const song = await sources.resolve(query); // 查不成也不会 throw
+  if (song.status !== 'matched') return res.status(404).json({ error: song.error ?? `没找到「${song.query}」` });
+  if ((state.getPref('queue') ?? []).some(s => s.id === song.id)) return res.status(409).json({ error: `「${song.name}」已经在播放列表里了` });
+  const queue = enqueueLast(song.query, [song]);
+  queueEdited(queue);
+  res.json({ song, queue });
+});
+
+// 没找到的歌没有 id，用当时搜的那句话认
+app.post('/api/queue/remove', (req, res) => {
+  const queue = state.getPref('queue') ?? [];
+  const at = queue.findIndex(s => (s.id ?? s.query) === req.body?.id);
+  if (at < 0) return res.status(404).json({ error: 'not in the queue' });
+  queueEdited(queue.toSpliced(at, 1), queue[at].id);
+  res.json({ ok: true });
+});
+
 // 手动解析 + 广播队列（既是调试入口，也允许外部直接喂 queue）
 app.post('/api/queue/resolve', async (req, res) => {
   const { queries } = req.body ?? {};

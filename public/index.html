@@ -99,6 +99,10 @@
                 <button type="button" id="show-queue" aria-pressed="true" disabled>Queue</button>
                 <button type="button" id="show-lyrics" aria-pressed="false" hidden>歌词</button>
               </div>
+              <form id="queue-add" class="queue-add">
+                <input type="text" placeholder="添加歌曲" aria-label="添加歌曲，写歌名和歌手" autocomplete="off" />
+                <button aria-label="添加到播放列表">＋</button>
+              </form>
               <span class="card__count" id="queue-count">0 TRACKS</span>
             </div>
             <ol id="queue" class="queue"></ol>

@@ -90,6 +90,21 @@ test('searching adds to the end of the queue, each song once', async t => {
   assert.deepEqual((await app.get('/api/next')).map(s => s.name), ['A', 'X']);
 });
 
+test('one song can be added to and removed from the queue', async t => {
+  const app = await startApp(t);
+  const names = async () => (await app.get('/api/next')).map(s => s.name ?? s.query);
+  await app.post('/api/queue/resolve', { queries: ['A', 'nohit'] });
+  assert.equal((await app.post('/api/queue/add', { query: 'B' })).song.name, 'B');
+  assert.match((await app.post('/api/queue/add', { query: 'B' })).error, /已经在播放列表/);
+  assert.match((await app.post('/api/queue/add', { query: 'nohit 2' })).error, /没找到「nohit 2」/);
+  for (const query of [' ', 5, undefined]) assert.match((await app.post('/api/queue/add', { query })).error, /query required/);
+  assert.deepEqual(await names(), ['A', 'nohit', 'B']);
+  await app.post('/api/queue/remove', { id: 'nohit' });
+  await app.post('/api/queue/remove', { id: (await app.get('/api/next'))[0].id });
+  assert.deepEqual(await names(), ['B']);
+  assert.match((await app.post('/api/queue/remove', {})).error, /not in the queue/);
+});
+
 test('SIGTERM stops the server while a player is connected', async t => {
   const app = await startApp(t);
   const ws = new WebSocket(app.wsUrl);

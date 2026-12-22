@@ -252,3 +252,40 @@ test('losing NetEase while waiting for the scan says why', async t => {
   player.click('#ncm-login-btn');
   await waitFor(() => /查询失败: getaddrinfo ENOTFOUND/.test(player.visibleText('#ncm-qr-status')), 'visible reason');
 });
+
+const remove = (player, n) => player.document.querySelectorAll('#queue .del')[n].click();
+const queueIs = (player, names) => waitFor(() => player.queue().join() === names.join(), `queue ${names}, not ${player.queue()}`);
+
+test('a song typed into the queue card goes to the end; deleting another one does not interrupt', async t => {
+  const { player } = await playingQueue(t);
+  const form = player.document.querySelector('#queue-add');
+  const add = text => {
+    form.elements[0].value = text;
+    form.dispatchEvent(new player.window.Event('submit', { cancelable: true }));
+  };
+  add('X');
+  await queueIs(player, ['A', 'B', 'C', 'X']);
+  await waitFor(() => form.elements[0].value === '', 'the box to be cleared');
+  add('nohit');
+  await waitFor(() => /没找到「nohit」/.test(player.chat()), 'the reason');
+  assert.equal(form.elements[0].value, 'nohit'); // 留着，改两个字再试
+  remove(player, 1);
+  await queueIs(player, ['A', 'C', 'X']);
+  await player.nowPlaying('A');
+  player.finishTrack();
+  await player.nowPlaying('C');
+});
+
+test('deleting the song that plays goes on with the one after it, and stops after the last', async t => {
+  const { player } = await playingQueue(t);
+  remove(player, 0);
+  await player.nowPlaying('B');
+  assert.deepEqual(player.queue(), ['B', 'C']);
+  await player.send('暂停');
+  remove(player, 0);
+  await waitFor(() => player.title().startsWith('C'), 'C to be loaded');
+  assert.deepEqual([player.state(), player.sounding()], ['PAUSED', []]);
+  remove(player, 0);
+  await waitFor(() => player.state() === 'IDLE', 'the player to stop');
+  assert.deepEqual(player.queue(), []);
+});
