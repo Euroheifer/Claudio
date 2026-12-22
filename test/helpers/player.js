@@ -63,6 +63,9 @@ export async function openPlayer(t, app) {
     queue: () => [...document.querySelectorAll('#queue .name')].map(e => e.textContent),
     chat: () => $('#chat-log').textContent,
     click: s => $(s).click(),
+    // 用户看得见的文字；藏在 hidden 里的返回空
+    visibleText: s => ($(s).closest('[hidden]') ? '' : $(s).textContent),
+    queueText: () => $('#queue').textContent,
     finishTrack() { halt(audio); audio.dispatchEvent(new window.Event('ended')); },
     speaking: () => waitFor(() => sounding.has(audio) && audio.src.includes('/tts/'), 'DJ to speak'),
     state: () => $('#player-state').textContent,

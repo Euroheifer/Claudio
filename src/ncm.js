@@ -161,23 +161,20 @@ export async function recommend({ limit = 30 } = {}) {
   }));
 }
 
+// 一首的结果：matched / no-match（真的没有）/ error（没查成，比如连不上网易云）
 export async function resolve(query) {
   const q = String(query ?? '').trim();
-  if (!q) return null;
+  if (!q) return { query, status: 'no-match' };
   try {
-    const hits = await search(q, { limit: 3 });
-    return hits[0] ?? null;
-  } catch {
-    return null;
+    const [top] = await search(q, { limit: 3 });
+    return top ? { query, ...top, status: 'matched' } : { query, status: 'no-match' };
+  } catch (e) {
+    return { query, status: 'error', error: e.message };
   }
 }
 
 export async function resolveMany(queries) {
   const out = [];
-  for (const q of queries) {
-    const top = await resolve(q);
-    if (top) out.push({ query: q, ...top, status: 'matched' });
-    else out.push({ query: q, status: 'no-match' });
-  }
+  for (const q of queries) out.push(await resolve(q));
   return out;
 }
