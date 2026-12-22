@@ -138,7 +138,7 @@ export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), qrDown 
 
   const base = `http://127.0.0.1:${port}`;
   const app = {
-    base, proc,
+    base, proc, dir,
     wsUrl: `ws://127.0.0.1:${port}/stream`,
     get: async p => (await fetch(base + p)).json(),
     post: async (p, body = {}) => (await fetch(base + p, {

@@ -318,3 +318,42 @@ test('a NetEase song that never answers is skipped', async t => {
   await new Promise(r => setTimeout(r, 400)); // 正常放着的歌不会被计时器打断
   await player.nowPlaying('B');
 });
+
+test('asking the DJ to add a song keeps the list and the song that plays', async t => {
+  const { app, player } = await playingQueue(t);
+  app.djReplies({ say: 'juliet 加进来了', play: ['juliet', 'nohit', 'offline'], add: true });
+  await player.send('把 juliet 也加入列表');
+  await queueIs(player, ['A', 'B', 'C', 'juliet', 'nohit', 'offline']);
+  await player.nowPlaying('A');
+  assert.match(player.chat(), /1 首歌没查成: 网易云: getaddrinfo/); // 没加成要说
+  app.djReplies({ say: '再加一首', play: ['X'], add: true });
+  await player.send('再加一首 X');
+  await queueIs(player, ['A', 'B', 'C', 'juliet', 'nohit', 'offline', 'X']);
+  assert.equal(player.chat().match(/没查成/g).length, 1); // 之前没查成的不再说一遍
+});
+
+test('the morning shows leave an existing list alone, and open with music when it is empty', async t => {
+  const { app, player } = await playingQueue(t);
+  await player.send('暂停');
+  app.djReplies({ say: '早', play: ['M'] });
+  await app.post('/api/scheduler/fire/morning-brief');
+  await queueIs(player, ['A', 'B', 'C', 'M']);
+  assert.deepEqual([player.state(), player.sounding()], ['PAUSED', []]);
+  await app.post('/api/queue/resolve', { queries: [] });
+  await queueIs(player, []);
+  await app.post('/api/scheduler/fire/plan-today');
+  await player.nowPlaying('M');
+});
+
+test('a NetEase song that runs dry halfway is skipped', async t => {
+  const { player } = await playingQueue(t);
+  const { setTimeout: real } = player.window;
+  player.window.setTimeout = (fn, ms) => real(fn, ms >= 20_000 ? 200 : ms);
+  player.audio.dispatchEvent(new player.window.Event('waiting'));
+  await player.nowPlaying('B');
+  assert.match(player.chat(), /跳过「A」：网易云太久没有回应/);
+  player.audio.dispatchEvent(new player.window.Event('waiting'));
+  player.audio.dispatchEvent(new player.window.Event('playing')); // 数据又来了
+  await new Promise(r => setTimeout(r, 300));
+  await player.nowPlaying('B');
+});

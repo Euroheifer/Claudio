@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { partialSay } from '../src/claude.js';
 import WebSocket from 'ws';
@@ -117,12 +119,12 @@ test('SIGTERM stops the server while a player is connected', async t => {
 
 test('a failed NetEase call reports the reason', async t => {
   const app = await startApp(t);
-  assert.equal((await app.get('/api/ncm/search?q=offline')).error, 'getaddrinfo ENOTFOUND music.163.com');
+  assert.equal((await app.post('/api/chat', { message: '搜歌 offline' })).error, '网易云: getaddrinfo ENOTFOUND music.163.com');
 });
 
 test('a NetEase refusal without a message reports its code', async t => {
   const app = await startApp(t);
-  assert.equal((await app.get('/api/ncm/search?q=refused')).error, '网易云返回错误 -460');
+  assert.equal((await app.post('/api/chat', { message: '搜歌 refused' })).error, '网易云: 网易云返回错误 -460');
 });
 
 test('claude is asked for a DJ only, without its tools, plugins and coding prompt', async t => {
@@ -220,4 +222,27 @@ test('broken data on the WebSocket only closes that connection', async t => {
   await once(ws, 'close');
   assert.equal((await app.get('/api/health')).ok, true);
   assert.equal(app.proc.exitCode, null);
+});
+
+test('a song asked for while the DJ list is being looked up stays in the list, in front', async t => {
+  const app = await startApp(t);
+  app.djReplies({ play: ['slow', 'B'] });
+  await app.post('/api/chat', { message: '换一批' });
+  await app.post('/api/chat', { message: '来一首 Y' });
+  await waitFor(async () => (await queued(app)).length === 3, 'the whole list');
+  assert.deepEqual(await queued(app), ['Y', 'slow', 'B']);
+});
+
+test('closing while a new list is being looked up keeps the old one', async t => {
+  const app = await startApp(t);
+  await app.post('/api/queue/resolve', { queries: ['A', 'B'] });
+  app.djReplies({ play: ['slow'] });
+  await app.post('/api/chat', { message: '换一批' });
+  assert.deepEqual(await queued(app), []); // 界面上旧的已经不算数了
+  app.proc.kill('SIGKILL');
+  await once(app.proc, 'exit');
+  const db = new DatabaseSync(path.join(app.dir, 'state.db'));
+  const saved = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'queue'").get().value);
+  db.close();
+  assert.deepEqual(saved.map(s => s.name), ['A', 'B']);
 });

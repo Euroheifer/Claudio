@@ -67,7 +67,7 @@ app.post('/api/chat', async (req, res) => {
       result.queue = enqueueNext(result.query, result.hits[0]);
       result.playId = result.hits[0].id;
     } else if (result.kind === 'music' && result.hits.length) {
-      await listReady;
+      await pending?.done;
       result.queue = enqueueLast(result.query, result.hits);
     }
     if (result.kind === 'claude') { // 指令和搜歌不是对话，记下来会把真正的对话挤出 DJ 的记忆
@@ -77,8 +77,8 @@ app.post('/api/chat', async (req, res) => {
     const shown = forDisplay(result);
     broadcast({ type: 'chat', result: shown });
     res.json(shown);
-    if (result.kind === 'claude' && Array.isArray(result.play) && result.play.length) {
-      resolveAndBroadcastQueue(result.play);
+    if (result.kind === 'claude' && result.play.length) {
+      (result.add ? appendAndBroadcast : resolveAndBroadcastQueue)(result.play);
     }
   } catch (e) {
     console.error('[chat]', e);
@@ -107,7 +107,7 @@ app.post('/api/plays', (req, res) => {
 });
 
 app.get('/api/next', (_req, res) => {
-  res.json(state.getPref('queue') ?? []);
+  res.json(getQueue());
 });
 
 app.get('/api/taste', (_req, res) => {
@@ -193,16 +193,6 @@ app.post('/api/ncm/logout', async (_req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get('/api/ncm/search', async (req, res) => {
-  const q = req.query.q;
-  if (!q) return res.status(400).json({ error: 'q required' });
-  try {
-    res.json({ q, hits: await ncm.search(String(q), { limit: 10 }) });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
 app.get('/api/ncm/song/:id', async (req, res) => {
   try { res.json(await ncm.songUrl(req.params.id)); }
   catch (e) { res.status(500).json({ error: e.message }); }
@@ -274,13 +264,13 @@ app.get('/api/lyrics', async (req, res) => {
 // 队列里这个 YouTube 视频放不了：换成同一首歌的另一个视频，位置不变
 app.post('/api/queue/replace', async (req, res) => {
   const { youtube } = sources.all;
-  const item = (state.getPref('queue') ?? []).find(s => s.id === req.body?.id);
+  const item = getQueue().find(s => s.id === req.body?.id);
   if (item?.source !== 'youtube') return res.status(404).json({ error: 'not a YouTube song in the queue' });
   try {
     youtube.block(item.id);
     const wanted = item.wanted ?? youtube.wantedSong(item); // 换过一次后标题就不是原来的了，所以记着
-    const other = await youtube.another(wanted, new Set((state.getPref('queue') ?? []).map(s => s.id)));
-    const queue = state.getPref('queue') ?? []; // 找的时候队列可能变了
+    const other = await youtube.another(wanted, new Set(getQueue().map(s => s.id)));
+    const queue = getQueue(); // 找的时候队列可能变了
     const at = queue.findIndex(s => s.id === item.id);
     if (!other || at < 0) return res.status(404).json({ error: '没有别的视频可以换' });
     const next = queue.with(at, { ...item, ...other, wanted });
@@ -292,10 +282,10 @@ app.post('/api/queue/replace', async (req, res) => {
   }
 });
 
-// edited：用户自己动的，不是换了一份新歌单
-function queueEdited(items, removed) {
-  state.setPref('queue', items);
-  broadcast({ type: 'queue', items, edited: true, removed });
+// edited：在原来的列表上改，不是换了一份新歌单。added：刚加的，removed：刚删的那首的 id
+function queueEdited(items, { added, removed } = {}) {
+  setQueue(items);
+  broadcast({ type: 'queue', items, edited: true, added, removed });
 }
 
 app.post('/api/queue/add', async (req, res) => {
@@ -303,8 +293,8 @@ app.post('/api/queue/add', async (req, res) => {
   if (typeof query !== 'string' || !query.trim()) return res.status(400).json({ error: 'query required' });
   const song = await sources.resolve(query); // 查不成也不会 throw
   if (song.status !== 'matched') return res.status(404).json({ error: song.error ?? `没找到「${song.query}」` });
-  await listReady;
-  if ((state.getPref('queue') ?? []).some(s => s.id === song.id)) return res.status(409).json({ error: `「${song.name}」已经在播放列表里了` });
+  await pending?.done;
+  if (getQueue().some(s => s.id === song.id)) return res.status(409).json({ error: `「${song.name}」已经在播放列表里了` });
   const queue = enqueueLast(song.query, [song]);
   queueEdited(queue);
   res.json({ song, queue });
@@ -312,10 +302,10 @@ app.post('/api/queue/add', async (req, res) => {
 
 // 没找到的歌没有 id，用当时搜的那句话认
 app.post('/api/queue/remove', (req, res) => {
-  const queue = state.getPref('queue') ?? [];
+  const queue = getQueue();
   const at = queue.findIndex(s => (s.id ?? s.query) === req.body?.id);
   if (at < 0) return res.status(404).json({ error: 'not in the queue' });
-  queueEdited(queue.toSpliced(at, 1), queue[at].id);
+  queueEdited(queue.toSpliced(at, 1), { removed: queue[at].id });
   res.json({ ok: true });
 });
 
@@ -388,44 +378,66 @@ function setNotice(text) {
 }
 
 scheduler.start({ onTick: async ev => {
-  broadcast({ type: 'tick', ev: { ...ev, result: forDisplay(ev.result) } });
-  if (!ev.result?.play?.length) return;
-  if (ev.kind !== 'mood-check') return resolveAndBroadcastQueue(ev.result.play);
-  // 整点只是顺便推荐：接在末尾，不打断正在听的，也不换掉用户自己排的列表
-  const songs = (await sources.resolveMany(ev.result.play)).filter(s => s.status === 'matched');
-  await listReady;
-  queueEdited(enqueueLast('', songs));
+  // 到点了自己推荐的歌接在末尾，不打断正在听的，也不换掉用户排的列表。早上的开场只在列表空着时才直接放
+  const add = ev.kind === 'mood-check' || (ev.kind !== 'calendar-hook' && getQueue().length > 0);
+  broadcast({ type: 'tick', ev: { ...ev, result: ev.result && { ...forDisplay(ev.result), add } } });
+  if (ev.result?.play?.length) (add ? appendAndBroadcast : resolveAndBroadcastQueue)(ev.result.play);
 }});
+// ---- 播放列表 ----
+// DJ 的新歌单要找几秒。这期间列表是 pending.asked（只有刚点的歌），旧列表还在硬盘上，关掉程序也不会丢
+let pending = null; // { asked, done }
+const getQueue = () => pending?.asked ?? state.getPref('queue') ?? [];
+function setQueue(items) {
+  if (pending) pending.asked = items;
+  else state.setPref('queue', items);
+}
 
 // 把点播的歌插到正在播的那首后面，返回新队列。已在队列里就不重复插。
 function enqueueNext(query, song) {
-  const queue = state.getPref('queue') ?? [];
+  const queue = getQueue();
   if (queue.some(s => s.id === song.id)) return queue;
   const currentId = state.getPref('now_playing')?.id;
   const at = queue.findIndex(s => s.id === currentId) + 1; // 没在播 → 0，插最前
   const next = queue.toSpliced(at, 0, { query, ...song, status: 'matched' });
-  state.setPref('queue', next);
+  setQueue(next);
   return next;
 }
 
 // 搜到的歌接在队列末尾，不打断正在放的
 function enqueueLast(query, songs) {
-  const queue = state.getPref('queue') ?? [];
+  const queue = getQueue();
   const fresh = songs.filter(song => !queue.some(s => s.id === song.id));
   const next = [...queue, ...fresh.map(song => ({ query, ...song, status: 'matched' }))];
-  state.setPref('queue', next);
+  setQueue(next);
   return next;
 }
 
-// DJ 的歌单写进队列了才算好。要往末尾加歌的先等它，不然会被歌单盖掉
-let listReady = Promise.resolve();
+// 换成一份新歌单
 function resolveAndBroadcastQueue(queries) {
-  state.setPref('queue', []); // 解析期间 /api/next 不能再返回旧队列
-  const mine = listReady = sources.resolveMany(queries).then(items => {
-    if (listReady !== mine) return listReady; // 找的时候又来了一份新歌单，以新的为准
-    state.setPref('queue', items);
-    broadcast({ type: 'queue', items });
-  }).catch(e => console.error('[resolveQueue]', e));
+  const mine = pending = { asked: [] };
+  mine.done = sources.resolveMany(queries).then(items => {
+    if (pending !== mine) return pending?.done; // 找的时候又来了一份新歌单，以新的为准
+    pending = null;
+    const queue = [...mine.asked.filter(a => !items.some(s => s.id === a.id)), ...items];
+    setQueue(queue);
+    broadcast({ type: 'queue', items: queue });
+  }).catch(e => {
+    if (pending === mine) pending = null;
+    console.error('[resolveQueue]', e);
+  });
+}
+
+// 接在末尾，不打断正在放的
+async function appendAndBroadcast(queries) {
+  try {
+    const found = await sources.resolveMany(queries);
+    await pending?.done;
+    const queue = getQueue();
+    const added = found.filter(s => !s.id || !queue.some(q => q.id === s.id));
+    queueEdited([...queue, ...added], { added });
+  } catch (e) {
+    console.error('[appendQueue]', e);
+  }
 }
 
 const PORT = process.env.PORT ?? 8080;

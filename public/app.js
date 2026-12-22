@@ -87,8 +87,7 @@ function handleEvent(msg) {
     const at = msg.removed && msg.removed === _source?.song.id ? _source.idx : -1; // 先记下，重画后就没了
     renderQueue(msg.items ?? []);
     if (at >= 0) currentRemoved(at);
-    if (msg.edited) return;
-    const failed = (msg.items ?? []).filter(x => x.status === 'error');
+    const failed = ((msg.edited ? msg.added : msg.items) ?? []).filter(x => x.status === 'error');
     if (failed.length) appendSys(`${failed.length} 首歌没查成: ${failed[0].error}`);
     return;
   }
@@ -98,7 +97,7 @@ function handleEvent(msg) {
       appendSys(`[${ev.kind}] error: ${ev.error}`);
     } else if (ev.result) {
       appendSys(`[scheduler · ${ev.kind}]`);
-      renderResult({ kind: 'claude', later: ev.kind === 'mood-check', ...ev.result });
+      renderResult({ kind: 'claude', ...ev.result });
     }
     return;
   }
@@ -185,7 +184,7 @@ function renderResult(result) {
     el.innerHTML = `
       <div>${say}</div>
       ${plays ? `<ol class="play">${plays}</ol>` : ''}
-      ${plays && result.later ? '<div class="reason">会加到播放列表末尾</div>' : ''}
+      ${plays && result.add ? '<div class="reason">会加到播放列表末尾</div>' : ''}
       ${reason}
     `;
   } else if (result.error) {
@@ -209,7 +208,7 @@ function renderResult(result) {
     _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
   }
-  if (result.kind === 'claude' && result.play?.length && !result.later) {
+  if (result.kind === 'claude' && result.play?.length && !result.add) {
     renderQueue(result.play);
     if (_speaker) startQueue();
   }

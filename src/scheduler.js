@@ -116,7 +116,9 @@ function scheduleHourly(name) {
   const at = nextTopOfHour();
   nextFires[name] = at;
   const t = setTimeout(async () => {
-    await safeFire(name);
+    // 没人在听就不问：白花额度，还会把聊过的内容挤出 DJ 的记忆
+    const lastPlay = state.getRecentPlays(1)[0]?.played_at ?? 0;
+    if (Date.now() - lastPlay < 2 * 3600_000) await safeFire(name);
     scheduleHourly(name);
   }, Math.max(0, at - Date.now()));
   timers.push(t);

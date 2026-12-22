@@ -42,3 +42,23 @@ test('the hourly check leaves 7:00 and 9:00 to the morning shows', t => {
     t.mock.timers.reset();
   }
 });
+
+test('the hourly check does not ask Claude while nobody listens', async t => {
+  t.after(scheduler.stop);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(2026, 4, 4, 12, 30).getTime() });
+  process.env.CLAUDE_BIN = path.join(dir, 'no-such-claude'); // 真的去问就会报错
+  const asked = [];
+  scheduler.start({ onTick: ev => asked.push(ev.kind) });
+  const hours = async n => {
+    for (let i = 0; i < n; i++) {
+      t.mock.timers.tick(3600_000);
+      await new Promise(r => setImmediate(r));
+    }
+  };
+  await hours(3);
+  assert.deepEqual(asked, []);
+  state.addPlay({ song_id: '1', title: 'A' });
+  t.mock.timers.tick(3600_000);
+  for (let i = 0; i < 200 && !asked.length; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual(asked, ['mood-check']);
+});

@@ -77,11 +77,12 @@ export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
     `# 4. 已检索记忆\n## 最近播放（新 → 旧）\n${memoryBlock}\n\n## 最近对话（旧 → 新）\n${recentChat() || '(none yet)'}`,
     `# 5. 当前输入\n${input}`,
     `# 6. 执行轨迹\n${trailBlock}`,
-    `# 输出要求\n只回复一个 JSON 对象，依次是 say / play / reason 三个键：\n` +
+    `# 输出要求\n只回复一个 JSON 对象，依次是 say / play / add / reason 四个键：\n` +
       `- say: 发在聊天框里的话，中文，1-3 句，80 字以内；用户明确要你细说时可以更长\n` +
       `- play: 推荐播放的歌曲数组，每项形如 "歌名 - 艺人"。` +
       `用户点名要在哪个来源找时，每项前面才加上来源，如 "YouTube: 歌名 - 艺人"（${sourcesLine()}）；` +
       `点名的没连接，就在 say 里请用户去 Settings 连接，play 留空\n` +
+      `- add: 用户只是要往现在的播放列表里加歌时写 true，play 里只写新加的，原来的列表会留着；换一份歌单时写 false\n` +
       `- reason: 为什么这样选，一句话，20 字以内`,
   ].join('\n\n');
 }
