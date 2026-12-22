@@ -172,3 +172,66 @@ test('talk with picks moves on to the new songs', async t => {
   player.finishTrack();
   await player.nowPlaying('P');
 });
+
+test('an unplayable song is skipped, with a note', async t => {
+  const { player } = await playingQueue(t, ['A', 'locked', 'C']);
+  player.finishTrack();
+  await player.nowPlaying('C');
+  assert.match(player.chat(), /跳过「locked」/);
+  assert.doesNotMatch(player.chat(), /play failed/);
+});
+
+test('an unplayable song is not remembered as played', async t => {
+  const { app, player } = await playingQueue(t, ['A', 'locked', 'C']);
+  player.finishTrack();
+  await player.nowPlaying('C');
+  await waitFor(async () => (await app.get('/api/now'))?.title === 'C', 'now playing C');
+  await app.post('/api/chat', { message: '聊聊' });
+  assert.deepEqual(app.lastSystemPrompt().match(/^- .* \/ Tester$/gm), ['- C / Tester', '- A / Tester']);
+});
+
+test('when the rest of the queue is unplayable the player stops, and ▶ starts over', async t => {
+  const { player } = await playingQueue(t, ['A', 'locked 1', 'locked 2']);
+  player.finishTrack();
+  await waitFor(() => /跳过「locked 2」/.test(player.chat()), 'both skipped');
+  assert.equal(player.audio.paused, true);
+  assert.equal(player.state(), 'IDLE');
+  player.click('#btn-play');
+  await player.nowPlaying('A');
+});
+
+test('上一首 skips backwards over an unplayable song', async t => {
+  const { player } = await playingQueue(t, ['A', 'locked', 'C']);
+  await player.send('下一首');
+  await player.nowPlaying('C');
+  await player.send('上一首');
+  await player.nowPlaying('A');
+});
+
+test('上一首 onto an unplayable first song comes back', async t => {
+  const app = await startApp(t);
+  await app.post('/api/queue/resolve', { queries: ['locked', 'B'] });
+  const player = await openPlayer(t, app);
+  await waitFor(() => player.queue().length === 2, 'queue');
+  player.click('#btn-play');
+  await player.nowPlaying('B');
+  await player.send('上一首');
+  await player.nowPlaying('B');
+});
+
+test('a song failing while paused does not start the next one', async t => {
+  const { player } = await playingQueue(t);
+  await player.send('暂停');
+  player.failLoading();
+  assert.equal(player.audio.paused, true);
+  await player.send('继续');
+  await player.nowPlaying('B');
+});
+
+test('speech that fails to load still gives the music back', async t => {
+  const { player } = await playingQueue(t, ABC, VOICE);
+  await player.send('你好');
+  await player.speaking();
+  player.failLoading();
+  await player.nowPlaying('A');
+});

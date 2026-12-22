@@ -22,16 +22,18 @@ process.stdin.resume().on('end', () => {
 });
 `;
 
-// 任何关键词都命中一首同名歌；含 "nohit" 的查不到
+// 任何关键词都命中一首同名歌；含 "nohit" 的查不到，含 "locked" 的搜得到但没有播放地址（VIP）
 const fakeNcm = audioBase => `
 const idOf = s => [...s].reduce((n, c) => (n * 31 + c.codePointAt(0)) % 1000003, 7);
+const locked = new Set();
 exports.search = async ({ keywords }) => {
+  if (keywords.includes('locked')) locked.add(String(idOf(keywords)));
   await new Promise(r => setTimeout(r, 50));
   return { status: 200, body: { result: { songs: keywords.includes('nohit') ? [] : [
     { id: idOf(keywords), name: keywords, artists: [{ name: 'Tester' }], duration: 1000 },
   ] } } };
 };
-exports.song_url_v1 = async ({ id }) => ({ status: 200, body: { data: [{ url: ${JSON.stringify(audioBase)} + id }] } });
+exports.song_url_v1 = async ({ id }) => ({ status: 200, body: { data: [{ url: locked.has(id) ? null : ${JSON.stringify(audioBase)} + id }] } });
 `;
 
 const CLOCK = `

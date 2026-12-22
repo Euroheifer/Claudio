@@ -225,11 +225,14 @@ form.addEventListener('submit', async e => {
 // audio.ended 事件触发 advance()：
 //   say -> then
 //   queue[i] -> queue[i+1]（到末尾就停）
+// audio.error 触发 skipUnplayable()：跳到下一首能放的
 let _playlist = [];
 let _source = null;
 let _resolving = false;       // 队列还在解析成网易云歌曲
 let _startWhenReady = false;  // 解析完就从第一首开始放
 let _reported = false;        // 当前这首是否已上报 /api/plays
+let _wantsSound = false;      // 用户想听着（没暂停）。加载失败时浏览器会把 audio.paused 改成 true，不能靠它
+let _step = 1;                // 放不了时往哪边跳：1 往后，-1 往前（上一首）
 
 function renderNow(track) {
   if (!track || !track.title) {
@@ -325,13 +328,19 @@ function interruptedSong() {
   return { id: song.id, time: _audio.currentTime, playing: !_audio.paused, reported: _reported };
 }
 
+function goIdle() {
+  _source = null;
+  _audio.pause();
+  _audio.removeAttribute('src'); // 让 ▶ 从队列开始，而不是重放刚才那段
+  setPlayerState('IDLE');
+  markCurrentInQueue();
+}
+
 function afterSpeech(then) {
   if (then === 'queue') return startQueue();
   const idx = then ? _playlist.findIndex(x => x.id === then.id) : -1;
   if (idx < 0) { // 本来就没在放，或者播报期间队列换掉了
-    _source = null;
-    _audio.removeAttribute('src'); // 否则按 ▶ 会重放这段播报
-    setPlayerState('IDLE');
+    goIdle();
     if (then?.playing) startQueue();
     return;
   }
@@ -362,7 +371,18 @@ function markCurrentInQueue() {
   });
 }
 
-function playQueueIdx(idx) {
+// 当前这首加载失败（VIP / 地区限制 / 断流）：跳过。暂停中就只换歌，不出声。
+function skipUnplayable() {
+  const { idx } = _source;
+  appendSys(`跳过「${_playlist[idx]?.name ?? '?'}」：放不了（VIP、地区限制或网络问题）`);
+  if (idx + _step < 0) _step = 1; // 前面没有了，掉头
+  if (idx + _step >= _playlist.length) return goIdle();
+  loadQueueIdx(idx + _step);
+  if (_wantsSound) startAudio();
+}
+
+function playQueueIdx(idx, step = 1) {
+  _step = step;
   _startWhenReady = false;
   if (idx < 0 || idx >= _playlist.length) {
     _source = null;
@@ -374,7 +394,11 @@ function playQueueIdx(idx) {
 }
 
 function startAudio() {
-  _audio.play().catch(e => appendSys(`play failed: ${e.message}`));
+  _audio.play().catch(e => {
+    // 切歌打断、加载失败（由 error 事件处理）都不用报
+    if (e.name === 'AbortError' || e.name === 'NotSupportedError') return;
+    appendSys(`play failed: ${e.message}`);
+  });
 }
 
 function loadQueueIdx(idx) {
@@ -414,12 +438,19 @@ _audio.addEventListener('ended', () => {
   }
 });
 
+_audio.addEventListener('error', () => {
+  if (_source?.kind === 'say') afterSpeech(_source.then);
+  else if (_source?.kind === 'queue') skipUnplayable();
+});
+
 _audio.addEventListener('playing', reportPlay);
 _audio.addEventListener('play',  () => {
+  _wantsSound = true;
   setPlayerState('PLAYING');
   $('#btn-play').textContent = '❚❚';
 });
 _audio.addEventListener('pause', () => {
+  _wantsSound = false;
   setPlayerState(_audio.currentTime > 0 && _audio.currentTime < _audio.duration ? 'PAUSED' : 'IDLE');
   $('#btn-play').textContent = '▶';
 });
@@ -445,7 +476,7 @@ const TRANSPORT = {
     _audio.pause();
   },
   prev() {
-    if (currentIdx() > 0) playQueueIdx(currentIdx() - 1);
+    if (currentIdx() > 0) playQueueIdx(currentIdx() - 1, -1);
   },
   next() {
     if (_playlist.length) playQueueIdx(currentIdx() + 1);

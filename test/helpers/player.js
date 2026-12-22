@@ -14,9 +14,11 @@ export async function openPlayer(t, app) {
 
   window.fetch = (u, o) => fetch(new URL(u, app.base), o);
   const media = window.HTMLMediaElement.prototype;
-  const playing = new WeakSet();
-  Object.defineProperty(media, 'paused', { get() { return !playing.has(this); } });
+  const wanted = new WeakMap();   // el -> 这次 play() 的令牌；没有就是 paused
+  const sounding = new WeakSet(); // 真的出声了
   const position = new WeakMap();
+  const halt = el => { wanted.delete(el); sounding.delete(el); };
+  Object.defineProperty(media, 'paused', { get() { return !wanted.has(this); } });
   Object.defineProperty(media, 'currentTime', {
     get() { return position.get(this) ?? 0; },
     set(v) { position.set(this, v); },
@@ -25,15 +27,28 @@ export async function openPlayer(t, app) {
   const src = Object.getOwnPropertyDescriptor(media, 'src');
   Object.defineProperty(media, 'src', {
     ...src,
-    set(v) { playing.delete(this); position.delete(this); src.set.call(this, v); },
+    set(v) { halt(this); position.delete(this); src.set.call(this, v); },
   });
+  // Chromium 加载失败时 paused 会变回 true，但不发 pause 事件
+  const fail = el => { halt(el); el.dispatchEvent(new window.Event('error')); };
+  // 真的去拉音频：拿不到就像浏览器那样发 error 事件并 reject
   media.play = async function () {
-    playing.add(this);
+    const token = {};
+    wanted.set(this, token);
     this.dispatchEvent(new window.Event('play'));
+    const res = await window.fetch(this.src);
+    await res.body?.cancel();
+    if (wanted.get(this) !== token) throw new window.DOMException('interrupted', 'AbortError');
+    if (!res.ok) {
+      fail(this);
+      throw new window.DOMException('no supported source', 'NotSupportedError');
+    }
+    sounding.add(this);
     this.dispatchEvent(new window.Event('playing'));
   };
   media.pause = function () {
-    playing.delete(this);
+    if (this.paused) return;
+    halt(this);
     this.dispatchEvent(new window.Event('pause'));
   };
 
@@ -48,8 +63,10 @@ export async function openPlayer(t, app) {
     queue: () => [...document.querySelectorAll('#queue .name')].map(e => e.textContent),
     chat: () => $('#chat-log').textContent,
     click: s => $(s).click(),
-    finishTrack() { playing.delete(audio); audio.dispatchEvent(new window.Event('ended')); },
-    speaking: () => waitFor(() => !audio.paused && audio.src.includes('/tts/'), 'DJ to speak'),
+    finishTrack() { halt(audio); audio.dispatchEvent(new window.Event('ended')); },
+    speaking: () => waitFor(() => sounding.has(audio) && audio.src.includes('/tts/'), 'DJ to speak'),
+    state: () => $('#player-state').textContent,
+    failLoading: () => fail(audio),
     // 发一条消息并等到 HTTP 响应处理完
     async send(text) {
       $('#chat-input').value = text;
@@ -57,7 +74,7 @@ export async function openPlayer(t, app) {
       await waitFor(() => !$('#chat-form button').disabled, `reply to ${text}`);
     },
     async nowPlaying(name) {
-      await waitFor(() => !audio.paused && audio.src.includes('/stream/') && p.title().startsWith(name), `"${name}" to play (title: ${p.title()}, paused: ${audio.paused})`);
+      await waitFor(() => sounding.has(audio) && audio.src.includes('/stream/') && p.title().startsWith(name), `"${name}" to play (title: ${p.title()}, paused: ${audio.paused})`);
     },
   };
   return p;
