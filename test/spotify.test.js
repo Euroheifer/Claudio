@@ -84,11 +84,12 @@ const settings = (app, body) => fetch(`${app.base}/api/settings`, {
   method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 
-async function setup(t, { login = true } = {}) {
+// timeout 平时用正常的长度：太短的话机器卡一下就算超时，测试会偶尔失败
+async function setup(t, { login = true, timeout = 8000 } = {}) {
   const fake = await fakeSpotify(t);
   process.env.SPOTIFY_API_BASE = `${fake.base}/v1`;
   process.env.SPOTIFY_ACCOUNTS_BASE = fake.base;
-  process.env.SPOTIFY_TIMEOUT_MS = '400';
+  process.env.SPOTIFY_TIMEOUT_MS = String(timeout);
   delete process.env.SPOTIFY_CLIENT_ID;
   const app = await startApp(t);
   // 服务器说过的每一句话都留着，查有没有漏 token
@@ -364,13 +365,20 @@ test('play failures say what is wrong', async t => {
     [err(429, { reason: 'QUOTA_EXCEEDED' }), 429, /配额/],
     [err(500, {}), 502, /500/],
     [(_c, res) => res.destroy(), 502, /连不上 Spotify/],
-    [() => {}, 504, /太久没回应/],
   ]) {
     fake.on['PUT /v1/me/player/play'] = answer;
     const r = await play(app);
     assert.equal(r.status, status, r.error);
     assert.match(r.error, message);
   }
+});
+
+test('play with no answer at all is explained as a timeout', async t => {
+  const { app, fake } = await setup(t, { timeout: 1000 });
+  fake.on['PUT /v1/me/player/play'] = () => {};
+  const r = await play(app);
+  assert.equal(r.status, 504, r.error);
+  assert.match(r.error, /太久没回应/);
 });
 
 test('other websites and other machines cannot reach the Spotify routes', async t => {
