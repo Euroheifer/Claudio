@@ -20,5 +20,8 @@
   },
   "devDependencies": {
     "jsdom": "^31.3.0"
+  },
+  "overrides": {
+    "basic-ftp": "^6.2.6"
   }
 }
