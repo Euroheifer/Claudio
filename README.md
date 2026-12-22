@@ -1,200 +1,209 @@
 # Claudio
-灵感来自https://mmguo.dev/ 
-<p align="center">
-  <img src="docs/blueprint.jpg" alt="Claudio 施工图" width="720" />
-</p>
 
-个人 AI 电台：读懂你的听歌习惯 → 规划声音 → 像 DJ 那样陪你聊天、选歌。
+只为你一个人开的 AI 电台。跟 DJ 说说现在的心情，它会看时间、看你的口味和最近在听什么，挑好歌直接放。
 
-施工图（截图给 Claude Code 看的那张）描述了完整意图，本仓库是它的实现。
+![Claudio 的播放界面：左边是正在放的歌和队列，右边是跟 DJ 的聊天](docs/player.jpg)
 
-## Windows：双击就能用
+- **聊着天选歌**：DJ 是 Claude，边想边写，说完歌就排好了
+- **三个来源混着放**：网易云、YouTube、Spotify 在同一个队列里连着播
+- **越用越懂你**：它会读你写的口味文件，也记得最近放过什么
+- **有自己的节奏**：每天早上排好当天的方向，整点看看要不要换换氛围
 
-从 [Releases](https://github.com/Euroheifer/Claudio/releases/latest) 下载 `Claudio.exe`，双击，不用装 Node。窗口用系统自带的 Edge 打开，关掉窗口程序就退出。
+## 在 Windows 上用
 
-1. 先装好 [Claude Code](https://claude.com/claude-code)，在终端里运行一次 `claude` 完成登录（DJ 靠它说话、选歌）
-2. exe 没有代码签名，第一次打开 Windows 可能会拦：点「更多信息」→「仍要运行」
-3. 到 Settings 里连接音乐来源（见下）
+需要 64 位的 Windows 10 或 11，以及能用 Claude Code 的 Claude 账号。
 
-以后会自动更新：打开时在后台查 Releases 上的最新版，下载、核对校验值，再换掉自己，关掉窗口重新打开就是新版。
+1. **装 Claude Code**，DJ 靠它思考。在 PowerShell 里运行下面这行，装完重新打开 PowerShell，运行一次 `claude` 完成登录。
 
-数据、日志和你的口味语料都在 `%LOCALAPPDATA%\Claudio`（语料在里面的 `user` 文件夹）。YouTube / Spotify 的请求会跟随 Windows 的系统代理（不支持 PAC 脚本）。
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
 
-自己打包（任何系统都行，产物在 `dist/Claudio.exe`）：
+2. **下载 [Claudio.exe](https://github.com/Euroheifer/Claudio/releases/latest/download/Claudio.exe)**，双击打开。不用安装，也不用装 Node。
+3. **到 Settings 里连接音乐**，然后回到 Player，跟 DJ 说句话。
 
-```bash
-npm install
-npm run build:exe
-```
+第一次打开时，Windows 可能会弹出「Windows 已保护你的电脑」。这是因为 exe 没有代码签名。确认是从上面的链接下载的，就点「更多信息」→「仍要运行」。
 
-发布新版本：GitHub 上 Actions → Windows exe → Run workflow，填一个新版本号。它会跑测试、打包、在 Windows 上试跑，都通过才发布到 Releases。
+关掉窗口，程序会自己退出。有新版本时，它会在后台下载好，下次打开就是新的。
 
-## 音乐来源
+## 可以跟 DJ 说什么
 
-在 Settings 里开关、排优先级：按顺序找歌，前一个没有就找下一个。也可以点名：「来一首 youtube: lofi」。
+| 你说 | 会怎样 |
+|---|---|
+| 「下雨了，有点困，来点适合写代码的」 | DJ 回你几句，挑几首歌直接放 |
+| 「来一首 晴天」「播放 晴天」 | 马上放这首，放完接着放原来的队列 |
+| 「来一首 youtube: lofi」 | 只在指定的来源里找，可以写 `网易云:`、`youtube:`、`spotify:` |
+| 「搜歌 晴天」 | 只列出找到的歌，不打断正在放的 |
+| 「下一首」「上一首」「暂停」「继续」「静音」 | 跟按钮一样，立刻生效 |
+
+## 连接音乐
+
+在 Settings 里可以开关来源、调整顺序。找歌时从上往下查，第一个找到的算数。
 
 | 来源 | 需要什么 |
 |---|---|
-| 网易云 | 不登录也能搜；扫码登录后能放的歌更多 |
-| YouTube | 自己的 API key：在 Google Cloud 建项目 → 启用 YouTube Data API v3 → 创建 API key。默认每天约 100 次新搜索，搜过的会缓存 |
-| Spotify | Premium 账号 + 自己的 Client ID：在 [开发者后台](https://developer.spotify.com/dashboard) 建应用，勾选 Web API 和 Web Playback SDK，Redirect URI 填 Settings 里显示的那个 |
+| **网易云** | 不登录也能搜，但很多歌放不了。在 Settings 里扫码登录后，能放的更多 |
+| **YouTube** | 自己的 API key，免费。默认每天大约能搜 100 首新歌，搜过的会记住 |
+| **Spotify** | Premium 账号和自己的 Client ID。一次登录大约管 6 个月 |
 
-YouTube 用官方播放器播放，画面会一直露着；Spotify 只能在运行 Claudio 的那台电脑上放。
+YouTube 的 key 和 Spotify 的 Client ID 怎么申请，Settings 页面上有步骤。YouTube 播放时画面会一直露着，这是它的使用条款要求的。
 
-## 从源码跑
+## 让它懂你
+
+口味写在 `user` 文件夹的四个文件里。改完存盘，下一句话就生效；写得越具体，选得越准。
+
+| 文件 | 写什么 |
+|---|---|
+| `taste.md` | 喜欢什么、讨厌什么、最近在循环什么 |
+| `routines.md` | 一天里的固定时段，各想听什么 |
+| `mood-rules.md` | 规矩，比如「23 点以后不要太快的歌」「雨天偏 lofi」 |
+| `playlists.json` | 常听的歌单，可以不写 |
+
+用 exe 的话，文件夹在 `%LOCALAPPDATA%\Claudio\user`，把这个路径粘贴到资源管理器的地址栏就能打开。这些文件存在你自己的电脑上，跟 DJ 聊天时，内容会随你的话一起发给 Claude。
+
+## 常见问题
+
+**DJ 说找不到 Claude Code，或者还没登录**
+打开 PowerShell 运行 `claude`，按提示登录。装在特别的位置时，到 Settings 的 DJ 一栏填上它的完整路径。
+
+**有些歌被跳过**
+聊天框里会写明原因。最常见的是网易云的 VIP 或地区限制，可以先登录网易云；还是不行，就在 Settings 里把 YouTube 或 Spotify 排到它前面。
+
+**我开着代理**
+YouTube、Spotify、Claude 和自动更新会跟随 Windows 的系统代理，网易云始终直连。不支持 PAC 自动配置脚本。
+
+**双击没反应，或者出了别的错**
+日志在 `%LOCALAPPDATA%\Claudio\claudio.log`。[提 issue](https://github.com/Euroheifer/Claudio/issues) 时附上相关的几行会很有帮助。
+
+**换电脑、重装，或者想删干净**
+设置、登录、播放记录和口味文件都在 `%LOCALAPPDATA%\Claudio`。备份这个文件夹就行；想删干净，把它和 exe 一起删掉。里面有登录信息，不要发给别人。
+
+---
+
+## 从源码运行
+
+Windows、macOS、Linux 都可以。需要 Node 22.13 或更新的版本，以及登录好的 `claude`。
 
 ```bash
-git clone https://github.com/Euroheifer/Claudio.git claudio
-cd claudio
-npm install             # 首次运行、或拉取更新之后
-node server.js          # npm start 也行
-# 打开 http://localhost:8080
+git clone https://github.com/Euroheifer/Claudio.git
+cd Claudio
+npm install
+npm start
 ```
 
-依赖：
-- Node 22.13+
-- `claude` CLI（Max 订阅已登录）—— `which claude` 能找到即可
+然后打开 <http://localhost:8080>。数据库 `state.db` 和 `user/` 都在项目文件夹里，不会被提交。
 
-## 填用户语料
+> [!WARNING]
+> 从源码运行时，同一个局域网里的设备默认也能打开它、用你的 Claude 聊天，而且没有密码。只想自己用，就设 `HOST=127.0.0.1`。exe 默认只对本机开放。
 
-`user/` 下四份文件，Claudio 每次拼 prompt 都会读：
-
-| 文件 | 用途 |
-|---|---|
-| `taste.md` | 喜欢 / 不喜欢 / 最近循环 |
-| `routines.md` | 一天里几个固定时段，每段想听什么 |
-| `playlists.json` | 常听歌单（可选） |
-| `mood-rules.md` | 硬规则（深夜不要 130+ BPM）、软规则（雨天偏 ambient） |
-
-仓库里只提交了 `*.example.*` 模板。首次 `node server.js` 启动会自动从模板复制出真实文件给你填。真实文件已在 `.gitignore`，不会被提交回去——它们是你私人的。
-
-越具体 Claudio 越懂你。这是它"私人"的全部来源。
-
-## 环境变量
+<details>
+<summary>环境变量</summary>
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` | 8080 | HTTP 端口（exe 固定用 8787，被占了才换） |
-| `HOST` | 全部网卡 | `=127.0.0.1` 只给本机用 |
-| `YOUTUBE_API_KEY` / `SPOTIFY_CLIENT_ID` | — | 也可以在 Settings 里填，Settings 优先 |
-| `CLAUDE_BIN` | `claude` | claude 可执行路径 |
-| `SCHEDULER_DISABLED` | — | `=1` 关自动节律（手动 fire 仍可用） |
-| `NCM_COOKIE` | — | 网易云 cookie 兜底；正常路径是 Settings 视图扫码登录，cookie 落 SQLite |
+| `PORT` | `8080` | 端口。exe 不看它，固定用 8787，被占了就往后换 |
+| `HOST` | 所有网卡 | 设成 `127.0.0.1` 就只给本机用 |
+| `TZ` | `Asia/Singapore` | 时区，影响 DJ 看到的时间和定时。exe 跟随系统 |
+| `CLAUDIO_DATA_DIR` | 项目文件夹 | 数据库和口味文件放哪 |
+| `SCHEDULER_DISABLED` | — | 设成 `1` 关掉定时节目 |
+| `CLAUDE_BIN` | `claude` | claude 的路径 |
+| `YOUTUBE_API_KEY`、`SPOTIFY_CLIENT_ID` | — | 也可以在 Settings 里填，以 Settings 为准 |
+| `NCM_COOKIE` | — | 没法扫码登录网易云时用 |
 
-## HTTP / WS 合约
+</details>
 
-施工图第四层那 6 条线 + 调试/拓展端点：
+### 测试、打包、发布
+
+```bash
+npm test             # 全部测试，不需要任何账号
+npm run build:exe    # 打出 dist/Claudio.exe，在哪个系统上都行
+```
+
+发布新版本：在 GitHub 上打开 [Actions → Windows exe](https://github.com/Euroheifer/Claudio/actions/workflows/windows-exe.yml)，点 **Run workflow**，填一个比上次大的版本号。它会先跑测试，再在 Windows 上实际启动、更新、退出一遍，都通过才发布。已经装好的 exe 会自己更新过去。
+
+## 它是怎么工作的
+
+```
+你说的话 ─→ router ─┬─ 指令（下一首、暂停…）──────────→ 播放器
+                    ├─ 点歌、搜歌 ─→ 按顺序查各个来源 ─→ 队列
+                    └─ 其他 ─→ claude -p ─→ 边写边显示
+                                   └─ 选好的歌 ─→ 各来源同时找 ─→ 队列
+```
+
+每次问 Claude，都会带上 DJ 人设、你的口味文件、当前时间和今天的安排、最近放过的歌，以及最近的对话。它回一个 JSON：`say` 是说的话，`play` 是歌单，`reason` 是选歌理由。
+
+定时节目走的是同一条路，只在程序开着的时候才会触发：
+
+| 名字 | 时间 | 做什么 |
+|---|---|---|
+| `plan-today` | 每天 07:00 | 排好当天各个时段的方向，放几首开场 |
+| `morning-brief` | 每天 09:00 | 早间开场和几首歌 |
+| `mood-check` | 每个整点 | 看看最近在听什么，决定要不要换氛围 |
+| `calendar-hook` | 收到日历事件时 | 根据会议、通勤、睡觉调整 |
+
+<details>
+<summary>目录</summary>
+
+```
+server.js              HTTP 和 WebSocket
+src/
+  router.js            分辨指令、点歌和聊天
+  claude.js            调用 claude，边写边回报
+  context.js           拼给 DJ 的提示词
+  scheduler.js         定时节目
+  sources/             网易云、YouTube、Spotify，以及按顺序找歌
+  config.js            设置
+  state.js             SQLite：对话、播放记录、每日安排
+  guard.js             挡掉来自别的网站的请求
+public/                界面；engines.js 是三种播放器
+desktop/               exe 的启动器、自动更新、打包和试跑
+prompts/dj-persona.md  DJ 的人设，想换个性格就改这里
+user/                  口味文件的模板
+design/                背景图的源文件
+test/                  测试
+```
+
+</details>
+
+<details>
+<summary>HTTP 接口</summary>
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/api/chat` | 用户 ↔ DJ 对话主入口 |
-| GET | `/api/now` | 现在在播什么 |
-| POST | `/api/plays` | 播放器上报开始播放的歌 `{id, name, artists}` → 更新 `/api/now` 和播放历史 |
-| GET | `/api/next` | 队列 |
-| GET | `/api/taste` | 用户语料（4 份合并） |
-| GET | `/api/plan/today` | 今日规划 |
-| WS | `/stream` | DJ 推 `say（边写边显示）/ chat / queue / tick / now / notice` |
-| GET | `/api/health` | 健康检查 + 版本 |
-| POST | `/api/hook/calendar` | 外部日历事件触发即兴 |
-| GET | `/api/scheduler` | 节律状态 + 下次触发时间 |
-| POST | `/api/scheduler/fire/:name` | 手动 fire |
-| GET | `/api/ncm/search?q=` | NCM 搜索 |
-| GET | `/api/ncm/song/:id` | song_url 元数据 |
-| GET | `/api/ncm/lyric/:id` | LRC 歌词 |
-| GET | `/api/ncm/stream/:id` | 音频流代理（带 Referer，支持 Range） |
-| POST | `/api/queue/resolve` | 手动喂 queue `{queries:[]}` |
+| POST | `/api/chat` | 跟 DJ 说话 `{message}` |
+| GET | `/api/now`、`/api/next` | 正在放的歌、队列 |
+| POST | `/api/plays` | 播放器上报开始放的歌 `{id, name, artists, source}` |
+| POST | `/api/queue/resolve` | 直接指定歌单 `{queries: ["歌名 - 艺人"]}` |
+| GET | `/api/taste`、`/api/plan/today` | 口味文件、今天的安排 |
+| GET、PUT | `/api/settings` | 设置。只能在本机改，密钥不会回传 |
+| GET | `/api/health` | 版本和运行状态 |
+| GET | `/api/scheduler` | 定时节目和下次时间 |
+| POST | `/api/scheduler/fire/:name` | 立刻触发一个定时节目 |
+| POST | `/api/hook/calendar` | 送一个日历事件进来 `{title, starts_at, …}` |
+| | `/api/ncm/*`、`/api/spotify/*` | 登录、搜索和播放 |
+| WS | `/stream` | 推送 `say`、`chat`、`queue`、`now`、`tick`、`notice` |
 
-## 节律调度
-
-| Tick | 时机 | 干什么 |
-|---|---|---|
-| `plan-today` | 07:00 daily | 规划今天电台节奏，落 `plan` 表 |
-| `morning-brief` | 09:00 daily | 早间开场 + 几首歌 |
-| `mood-check` | 每整点 | 看最近播放 + 时段，要不要调氛围 |
-| `calendar-hook` | 仅手动 | 外部事件触发即兴 |
-
-手动触发：
 ```bash
 curl -X POST localhost:8080/api/scheduler/fire/morning-brief
-
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"title":"周会","starts_at":"2026-05-21T14:00:00+08:00","minutes_until":15}' \
-  localhost:8080/api/hook/calendar
+curl -X POST localhost:8080/api/hook/calendar \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"周会","minutes_until":15}'
 ```
 
-## 一次完整的 DJ 闭环
+</details>
 
-1. 你跟 Claudio 说话 → `POST /api/chat { message }`
-2. `router.js` 判断：是简单指令？是音乐意图（"搜歌 XX"）？还是自然语言？
-3. 自然语言走 `claude.js` → spawn `claude -p --output-format stream-json`（只带 DJ 的提示词，不载入编程工具和插件，所以快）→ 系统 prompt 由 6 片拼成（DJ 人设 / 用户语料 / 环境 / 最近播放记忆 / 当前输入 / 执行轨迹）
-4. 模型回 `{say, play[], reason}` JSON
-5. `say` 写到哪，就通过 WS 推到哪，聊天框里边写边显示
-6. `play[]` → `ncm.resolveMany` 把每条 "歌名 - 艺人" 解析成 NCM 候选 → 写 `state.prefs.queue` → WS 推 `{type:'queue', items}` → PWA 渲染
-7. PWA 点队列任意一首 → `/api/ncm/stream/:id` 流代理拉上游 → 浏览器播
-8. 与此同时 `scheduler.js` 会在 07:00 / 09:00 / 整点 自己触发同样的链路
+## 使用的服务
 
-## 音频出口（声音怎么落地客厅）
+Claudio 是个人项目，仅供个人非商业使用，跟下面这些公司都没有关系。账号和 key 都是你自己的，请遵守各家的条款。
 
-PWA 用浏览器 `<audio>`，所以让浏览器音频落地的任何路径都能用：
+- [Claude Code](https://claude.com/claude-code)：DJ
+- [NeteaseCloudMusicApi](https://www.npmjs.com/package/NeteaseCloudMusicApi)：网易云的非官方接口
+- YouTube Data API 和官方嵌入播放器
+- Spotify Web API 和 Web Playback SDK
+- 字体 Chakra Petch 和 Mr Dafoe（SIL OFL 1.1）
 
-1. **就近跑**：Claudio 跑在客厅附近的机器（Mac mini / Pi / 旧 MBP），音频口 / 光纤 / USB DAC 直接进 Naim
-2. **AirPlay 2**：现代 Naim 支持，Mac 系统级 AirPlay 即可，零代码
-3. **蓝牙 / 有线** 兜底
+## 缘起
 
-施工图里 UPnP 那一格是为「Claudio 跑别的机器 + 要程序化推流」这个特定拓扑准备的，目前没接，上面三条任一即可。
+灵感来自 [mmguo.dev](https://mmguo.dev/)。最早是一张[施工图](docs/blueprint.jpg)，截图发给 Claude Code，一点点搭成了现在的样子。
 
-## 项目结构
-
-```
-claudio/
-├── server.js              入口：HTTP + WS
-├── src/
-│   ├── state.js          SQLite (messages / plays / plan / prefs)
-│   ├── claude.js         spawn claude -p，解析 {say, play[], reason}
-│   ├── context.js        6 片拼 system prompt
-│   ├── router.js         cmd / music / claude 三向分流
-│   ├── scheduler.js      节律调度 + manual fire
-│   ├── guard.js          挡别的网站和局域网的请求
-│   ├── config.js         设置（设置页 > 环境变量 > 默认）
-│   ├── paths.js          资源目录 / 数据目录
-│   └── sources/          音乐来源：index（按优先级找歌）· ncm · youtube · spotify
-├── public/                PWA（HTML / CSS / JS / SW / manifest）
-├── design/background.html 背景图的源文件（画出 public/bg.webp）
-├── desktop/               Windows exe 的启动器和打包脚本
-├── prompts/dj-persona.md  DJ 人设
-├── user/                  用户语料（你自己填）
-└── state.db               SQLite（运行时生成，已 gitignore）
-```
-
-## 第三方服务声明
-
-Claudio 调用以下外部服务，使用时请自行确认你遵守它们各自的服务条款：
-
-- **Anthropic Claude**（通过 `claude` CLI）—— 你需自己拥有 Max 订阅或 Anthropic API 凭据
-- **NeteaseCloudMusicApi**（非官方第三方包）—— 间接调用网易云音乐 API，仅供个人非商业使用
-- **YouTube Data API / IFrame 播放器**（可选）—— 自带 API key，遵守 YouTube 服务条款
-- **Spotify Web API / Web Playback SDK**（可选）—— 自带 Client ID，需要 Premium，仅限个人非商业使用
-
-界面字体 Chakra Petch、Mr Dafoe 随仓库分发（`public/fonts/`，SIL OFL 1.1），不依赖在线字体服务。
-
-本项目是个人玩具，没有任何商业用途，作者对使用结果不负责。
-
-## 已知边界
-
-- **在另一个 Claude Code 会话内 spawn `claude` 会 401**（nested auth），独立终端跑就正常 —— 这是当前最常见的「明明都对了为什么 chat 返回错」的原因
-- **NCM 多数歌未登录拿不到 URL**：靠 `NCM_COOKIE`（从浏览器登录态复制 `MUSIC_U=...`）解锁
-- **浏览器 autoplay**：必须有用户手势才能自动播，所以「点队列触发」合法，「被动收 WS 推送自己起播」会被拦 —— 当前实现用的是前者
-- **NCM URL 时限**：拿到的 CDN URL 通常 ~30 分钟过期，目前没做磁盘缓存，每次重新解析
-
-## 登录网易云
-
-打开 PWA → Settings → 「登录网易云」按钮 → 弹出二维码 → 用网易云 APP 扫码 → Cookie 落 SQLite，重启不丢。
-
-如果是 headless 部署（没 PWA 入口），用 `NCM_COOKIE` 环境变量兜底。
-
-## 关掉自动节律
-
-```bash
-# 开发时不想被打扰
-SCHEDULER_DISABLED=1 node server.js
-```
+[MIT](LICENSE) © 2026 euroheifer
