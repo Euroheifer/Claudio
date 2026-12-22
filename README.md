@@ -63,19 +63,24 @@ YouTube 的 key 和 Spotify 的 Client ID 怎么申请，Settings 页面上有�
 
 ## 常见问题
 
-**DJ 说找不到 Claude Code，或者还没登录**
+### DJ 说找不到 Claude Code，或者还没登录
+
 打开 PowerShell 运行 `claude`，按提示登录。装在特别的位置时，到 Settings 的 DJ 一栏填上它的完整路径。
 
-**有些歌被跳过**
+### 有些歌被跳过
+
 聊天框里会写明原因。最常见的是网易云的 VIP 或地区限制，可以先登录网易云；还是不行，就在 Settings 里把 YouTube 或 Spotify 排到它前面。
 
-**我开着代理**
+### 我开着代理
+
 YouTube、Spotify、Claude 和自动更新会跟随 Windows 的系统代理，网易云始终直连。不支持 PAC 自动配置脚本。
 
-**双击没反应，或者出了别的错**
+### 双击没反应，或者出了别的错
+
 日志在 `%LOCALAPPDATA%\Claudio\claudio.log`。[提 issue](https://github.com/Euroheifer/Claudio/issues) 时附上相关的几行会很有帮助。
 
-**换电脑、重装，或者想删干净**
+### 换电脑、重装，或者想删干净
+
 设置、登录、播放记录和口味文件都在 `%LOCALAPPDATA%\Claudio`。备份这个文件夹就行；想删干净，把它和 exe 一起删掉。里面有登录信息，不要发给别人。
 
 ---
