@@ -77,8 +77,10 @@ async function open() {
 }
 
 async function closeWindow() {
+  // 有 Edge 进程不等于页面连上了。没连上就关，程序会以为 Edge 还在慢慢打开，要等 90 秒
+  await waitFor('the page to connect', async () => (await health()).windows > 0, 60_000);
+  await sleep(2000); // 问 health 也会让它多等一会儿；它每秒看一次，看到窗口还连着就恢复正常
   await powershell(`${EDGE} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`);
-  // 从没连上过的话要等 90 秒；半分钟内退出，说明窗口真的连上过
   assert.equal(await Promise.race([proc.exited.then(([c]) => c), sleep(30_000).then(() => 'still running')]), 0);
 }
 

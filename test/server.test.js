@@ -147,10 +147,12 @@ test('the DJ picks are looked up at the same time, and stay in order', async t =
   assert.deepEqual(items.map(x => x.name), queries);
 });
 
-test('health tells which version is running', async t => {
+test('health tells which version is running, and how many windows are open', async t => {
   const app = await startApp(t);
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal((await app.get('/api/health')).version, version);
+  const health = await app.get('/api/health');
+  assert.equal(health.version, version);
+  assert.equal(health.windows, 0);
 });
 
 test('only the exe can update itself, so from source there is nothing to check', async t => {

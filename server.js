@@ -107,7 +107,7 @@ app.get('/api/plan/today', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, app: 'claudio', version: pkg.version, uptime: process.uptime(), notice });
+  res.json({ ok: true, app: 'claudio', version: pkg.version, uptime: process.uptime(), windows: clients.size, notice });
 });
 
 // ---- 更新：只有 exe 会更新自己，从源码运行时没有 updater ----
