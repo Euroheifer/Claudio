@@ -19,6 +19,7 @@ import * as sources from './src/sources/index.js';
 import * as ncm from './src/sources/ncm.js';
 import { localDay } from './src/time.js';
 import { APP_ROOT, DATA_DIR } from './src/paths.js';
+import pkg from './package.json' with { type: 'json' };
 
 state.init();
 
@@ -106,7 +107,7 @@ app.get('/api/plan/today', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, app: 'claudio', uptime: process.uptime() });
+  res.json({ ok: true, app: 'claudio', version: pkg.version, uptime: process.uptime(), notice });
 });
 
 // ---- 设置 / 音乐来源 ----
@@ -287,10 +288,11 @@ app.post('/api/hook/calendar', async (req, res) => {
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/stream', verifyClient: ({ req }) => allowed(req) });
 const clients = new Set();
+let notice = null; // 桌面版要告诉用户的话（新版本装好了）；后开的窗口也要看到
 
 wss.on('connection', ws => {
   clients.add(ws);
-  ws.send(JSON.stringify({ type: 'hello', ts: Date.now() }));
+  ws.send(JSON.stringify({ type: 'hello', ts: Date.now(), notice }));
   ws.on('close', () => clients.delete(ws));
 });
 
@@ -299,6 +301,11 @@ function broadcast(msg) {
   for (const ws of clients) {
     if (ws.readyState === 1) ws.send(s);
   }
+}
+
+function setNotice(text) {
+  notice = text;
+  broadcast({ type: 'notice', text });
 }
 
 scheduler.start({ onTick: async ev => {
@@ -347,4 +354,4 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 // 桌面版启动器（desktop/launcher.js）靠它们知道窗口还在不在、怎么收尾
-export { server, clients, shutdown };
+export { server, clients, shutdown, setNotice };

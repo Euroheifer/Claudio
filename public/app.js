@@ -64,6 +64,11 @@ function connectWS() {
 function handleEvent(msg) {
   if (msg.type === 'hello') {
     appendSys('connected');
+    showNotice(msg.notice);
+    return;
+  }
+  if (msg.type === 'notice') {
+    showNotice(msg.text);
     return;
   }
   if (msg.type === 'chat' && msg.result) {
@@ -107,6 +112,13 @@ function appendSys(text) {
   el.textContent = text;
   log.appendChild(el);
   log.scrollTop = log.scrollHeight;
+}
+
+let _notice = null; // 重连时会再收到一遍，同一句只说一次
+function showNotice(text) {
+  if (!text || text === _notice) return;
+  _notice = text;
+  appendSys(text);
 }
 
 function appendUser(text) {
@@ -693,6 +705,8 @@ async function loadSettings() {
   try {
     const h = await fetch('/api/health').then(r => r.json());
     $('#set-uptime').textContent = `${Math.round(h.uptime)}s`;
+    $('#set-version').textContent = `v${h.version}`;
+    $('#set-notice').textContent = h.notice ?? '';
   } catch {
     $('#set-uptime').textContent = '?';
   }

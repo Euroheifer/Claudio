@@ -4,6 +4,8 @@
 export function idleWatch({ connected, onIdle, idleTicks = 15, openTicks = 90 }) {
   let left = openTicks;
   return {
+    // 新版已经装好：窗口一关就尽快退出，好让下次打开的是新版
+    hurry() { idleTicks = 3; },
     // 有窗口正要打开（刚启动，或者第二次双击），慢机器上 Edge 要好一会儿
     expectWindow() { left = Math.max(left, openTicks); },
     tick() {

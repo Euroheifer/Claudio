@@ -16,6 +16,8 @@
 2. exe 没有代码签名，第一次打开 Windows 可能会拦：点「更多信息」→「仍要运行」
 3. 到 Settings 里连接音乐来源（见下）
 
+以后会自动更新：打开时在后台查 Releases 上的最新版，下载、核对校验值，再换掉自己，关掉窗口重新打开就是新版。
+
 数据、日志和你的口味语料都在 `%LOCALAPPDATA%\Claudio`（语料在里面的 `user` 文件夹）。YouTube / Spotify 的请求会跟随 Windows 的系统代理（不支持 PAC 脚本）。
 
 自己打包（任何系统都行，产物在 `dist/Claudio.exe`）：

@@ -146,3 +146,9 @@ test('the DJ picks are looked up at the same time, and stay in order', async t =
   assert.ok(performance.now() - t0 < 400);
   assert.deepEqual(items.map(x => x.name), queries);
 });
+
+test('health tells which version is running', async t => {
+  const app = await startApp(t);
+  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal((await app.get('/api/health')).version, version);
+});
