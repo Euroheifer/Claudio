@@ -111,7 +111,7 @@ function appendUser(text) {
 }
 
 // 返回是否真的有声音可放（没有 TTS 引擎时为 false）
-async function maybeSpeak(text) {
+async function maybeSpeak(text, hasPicks) {
   if (!text || !text.trim()) return false;
   try {
     const r = await fetch('/api/say', {
@@ -122,8 +122,9 @@ async function maybeSpeak(text) {
     const out = await r.json();
     if (!out.url) return false;
     const audio = $('#audio');
+    const then = hasPicks ? 'queue' : interruptedSong(); // 换 src 之前记下进度
     audio.src = out.url;
-    _source = { kind: 'say' };
+    _source = { kind: 'say', then };
     audio.play().catch(() => { /* autoplay blocked outside user gesture */ });
     return true;
   } catch { return false; }
@@ -131,8 +132,9 @@ async function maybeSpeak(text) {
 
 // 播报，然后接上 DJ 选的歌（播报放完由 ended 事件接；没声音就直接接）
 async function speakThenPlay({ say, play }) {
-  const spoke = await maybeSpeak(say);
-  if (!spoke && play?.length) startQueue();
+  const hasPicks = play?.length > 0;
+  const spoke = await maybeSpeak(say, hasPicks);
+  if (!spoke && hasPicks) startQueue();
 }
 
 const _seenResults = new Set();
@@ -214,11 +216,14 @@ form.addEventListener('submit', async e => {
 // ---- now / queue / 播放链 ----
 //
 // 播放链路状态机：
-//   _source = { kind: 'say' }                — 当前正在放 TTS
+//   _source = { kind: 'say', then }          — 当前正在放 TTS，放完接 then：
+//               'queue'                         DJ 选了新歌，从头放队列
+//               { id, time, playing, … }        没选新歌，回到被打断的那首
+//               null                            本来就没在放，安静
 //             { kind: 'queue', idx: N }      — 当前正在放队列第 N 首
 //             null                            — 空闲
 // audio.ended 事件触发 advance()：
-//   say -> queue[0]
+//   say -> then
 //   queue[i] -> queue[i+1]（到末尾就停）
 let _playlist = [];
 let _source = null;
@@ -312,6 +317,37 @@ function startQueue() {
   if (!_resolving) playQueueIdx(0);
 }
 
+// 播报要占用 <audio>，先记下正在放的歌。连着播报时沿用上一段记下的。
+function interruptedSong() {
+  if (_source?.kind === 'say') return _source.then;
+  const song = _source?.kind === 'queue' && _playlist[_source.idx];
+  if (!song) return null;
+  return { id: song.id, time: _audio.currentTime, playing: !_audio.paused, reported: _reported };
+}
+
+function afterSpeech(then) {
+  if (then === 'queue') return startQueue();
+  const idx = then ? _playlist.findIndex(x => x.id === then.id) : -1;
+  if (idx < 0) { // 本来就没在放，或者播报期间队列换掉了
+    _source = null;
+    _audio.removeAttribute('src'); // 否则按 ▶ 会重放这段播报
+    setPlayerState('IDLE');
+    if (then?.playing) startQueue();
+    return;
+  }
+  loadQueueIdx(idx);
+  _audio.currentTime = then.time;
+  _reported = then.reported;
+  if (then.playing) startAudio();
+}
+
+// 当前这首在队列里的位置；播报时算被打断的那首；没有则 -1
+function currentIdx() {
+  if (_source?.kind === 'queue') return _source.idx;
+  const id = _source?.then?.id;
+  return id ? _playlist.findIndex(x => x.id === id) : -1;
+}
+
 function markCurrentInQueue() {
   const lis = $$('.queue li');
   lis.forEach((li, i) => {
@@ -333,13 +369,21 @@ function playQueueIdx(idx) {
     markCurrentInQueue();
     return;
   }
+  loadQueueIdx(idx);
+  startAudio();
+}
+
+function startAudio() {
+  _audio.play().catch(e => appendSys(`play failed: ${e.message}`));
+}
+
+function loadQueueIdx(idx) {
   const item = _playlist[idx];
   const src = `/api/ncm/stream/${item.id}`;
   const audio = $('#audio');
   audio.src = src;
   _source = { kind: 'queue', idx };
   _reported = false;
-  audio.play().catch(e => appendSys(`play failed: ${e.message}`));
   renderNow({ title: item.name, artist: (item.artists || []).join(' / ') });
   markCurrentInQueue();
 }
@@ -364,8 +408,7 @@ _audio.volume = 0.8;
 _audio.addEventListener('ended', () => {
   if (!_source) { setPlayerState('IDLE'); return; }
   if (_source.kind === 'say') {
-    if (_playlist.length || _resolving) startQueue();
-    else { _source = null; setPlayerState('IDLE'); }
+    afterSpeech(_source.then);
   } else if (_source.kind === 'queue') {
     playQueueIdx(_source.idx + 1);
   }
@@ -402,11 +445,10 @@ const TRANSPORT = {
     _audio.pause();
   },
   prev() {
-    if (_source?.kind === 'queue' && _source.idx > 0) playQueueIdx(_source.idx - 1);
+    if (currentIdx() > 0) playQueueIdx(currentIdx() - 1);
   },
   next() {
-    if (_source?.kind === 'queue') playQueueIdx(_source.idx + 1);
-    else if (_playlist.length) playQueueIdx(0);
+    if (_playlist.length) playQueueIdx(currentIdx() + 1);
   },
   mute() { _audio.muted = !_audio.muted; },
 };

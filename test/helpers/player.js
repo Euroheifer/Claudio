@@ -1,5 +1,5 @@
 // 在 jsdom 里跑真实的 public/app.js，连真实的测试 server。
-// jsdom 不实现音频播放，所以只补 <audio> 的 play/pause。
+// jsdom 不实现音频播放，所以只补 <audio> 的 play/pause/currentTime。
 import fs from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { waitFor } from './app.js';
@@ -16,6 +16,17 @@ export async function openPlayer(t, app) {
   const media = window.HTMLMediaElement.prototype;
   const playing = new WeakSet();
   Object.defineProperty(media, 'paused', { get() { return !playing.has(this); } });
+  const position = new WeakMap();
+  Object.defineProperty(media, 'currentTime', {
+    get() { return position.get(this) ?? 0; },
+    set(v) { position.set(this, v); },
+  });
+  // 和浏览器一样：换 src 就停下并回到开头
+  const src = Object.getOwnPropertyDescriptor(media, 'src');
+  Object.defineProperty(media, 'src', {
+    ...src,
+    set(v) { playing.delete(this); position.delete(this); src.set.call(this, v); },
+  });
   media.play = async function () {
     playing.add(this);
     this.dispatchEvent(new window.Event('play'));
@@ -38,6 +49,7 @@ export async function openPlayer(t, app) {
     chat: () => $('#chat-log').textContent,
     click: s => $(s).click(),
     finishTrack() { playing.delete(audio); audio.dispatchEvent(new window.Event('ended')); },
+    speaking: () => waitFor(() => !audio.paused && audio.src.includes('/tts/'), 'DJ to speak'),
     // 发一条消息并等到 HTTP 响应处理完
     async send(text) {
       $('#chat-input').value = text;
@@ -45,7 +57,7 @@ export async function openPlayer(t, app) {
       await waitFor(() => !$('#chat-form button').disabled, `reply to ${text}`);
     },
     async nowPlaying(name) {
-      await waitFor(() => !audio.paused && p.title().startsWith(name), `"${name}" to play (title: ${p.title()}, paused: ${audio.paused})`);
+      await waitFor(() => !audio.paused && audio.src.includes('/stream/') && p.title().startsWith(name), `"${name}" to play (title: ${p.title()}, paused: ${audio.paused})`);
     },
   };
   return p;

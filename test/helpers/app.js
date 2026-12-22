@@ -58,7 +58,8 @@ async function freePort() {
 
 // t: node:test 的 TestContext，结束时自动清理。
 // onAudio(req, res): 冒充网易云 CDN。
-export async function startApp(t, { onAudio = (_q, r) => r.end('audio') } = {}) {
+// voice: true 时接一个假的 Fish TTS，DJ 能出声。
+export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), voice = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-test-'));
   for (const f of ['server.js', 'package.json', 'src', 'public', 'prompts', 'user']) {
     fs.cpSync(path.join(REPO, f), path.join(dir, f), { recursive: true });
@@ -84,6 +85,7 @@ export async function startApp(t, { onAudio = (_q, r) => r.end('audio') } = {}) 
   const env = { ...process.env, PORT: port, TZ: 'Asia/Singapore', SCHEDULER_DISABLED: '1', CLAUDE_BIN: path.join(ext, 'claude') };
   delete env.FISH_API_KEY;
   delete env.NCM_COOKIE;
+  if (voice) Object.assign(env, { FISH_API_KEY: 'test', FISH_ENDPOINT: `http://127.0.0.1:${cdn.address().port}/tts` });
   const proc = spawn(process.execPath,
     ['--import', pathToFileURL(path.join(ext, 'clock.mjs')).href, 'server.js'],
     { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
