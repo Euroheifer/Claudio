@@ -184,7 +184,9 @@ function renderResult(result) {
     `;
   } else if (result.error) {
     el.classList.replace('dj', 'sys');
-    el.textContent = `error: ${result.error}`;
+    const steps = result.error.includes('\n'); // 分步骤的说明，命令要单独成行
+    el.classList.toggle('steps', steps);
+    el.textContent = steps ? result.error : `error: ${result.error}`;
   } else {
     el.textContent = JSON.stringify(result);
   }
