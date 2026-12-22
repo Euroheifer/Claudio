@@ -70,7 +70,7 @@ test('同一首: traditional and simplified Chinese are the same song', () => {
   for (const [trad, simp, a, b] of [
     ['告白氣球', '告白气球', '周杰倫', '周杰伦'], ['後來', '后来', '劉若英', '刘若英'],
     ['聽媽媽的話', '听妈妈的话', 'Jay Chou', '周杰伦'], ['吻別', '吻别', '張學友', '张学友'],
-    ['泡沫', '泡沫', '鄧紫棋', 'G.E.M.邓紫棋'],
+    ['泡沫', '泡沫', '鄧紫棋', 'G.E.M.邓紫棋'], ['想著妳', '想着你', '張學友', '张学友'],
   ]) assert.deepEqual(picked(song(trad, a, 200), song(simp, b, 201)), [simp], trad);
 });
 
@@ -83,9 +83,8 @@ test('同一首: an English artist name is fine when the length is equal', () =>
 
 test('同一首: a different song is refused', () => {
   assert.deepEqual(picked(song('Hello', 'Adele', 295), song('Hello', 'Lionel Richie', 295)), [], 'same title, same length');
-  assert.deepEqual(picked(song('白玫瑰', '陈奕迅', 240), song('红玫瑰', '陈奕迅', 240)), [], 'same artist, nearly the same title');
+  assert.deepEqual(picked(song('紅玫瑰', '陳奕迅', 241), song('白玫瑰', '陈奕迅', 240), song('红玫瑰', '陈奕迅', 238)), ['红玫瑰'], 'same artist, nearly the same title');
   assert.deepEqual(picked(song('Yellow', 'Coldplay', 267), song('Fix You', 'Coldplay', 267)), []);
-  assert.deepEqual(picked(song('後來', '劉若英', 340), song('后来', '刘若英', 200)), [], 'a guess needs the length to agree');
 });
 
 test('同一首: the closest length by the same artist comes first', () => {

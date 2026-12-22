@@ -172,6 +172,7 @@ function renderResult(result) {
     el.innerHTML = `
       <div>🎵 搜索 <b>${escape(result.query)}</b></div>
       ${hits ? `<ol class="play">${hits}</ol>` : `<div>${outcome}</div>`}
+      ${hits && !result.playId ? '<div class="reason">已加到播放列表末尾</div>' : ''}
     `;
   } else if (result.kind === 'claude') {
     const say = escape(result.say || '(无)');
@@ -197,8 +198,8 @@ function renderResult(result) {
   else log.appendChild(el);
   log.scrollTop = log.scrollHeight;
 
+  if (result.kind === 'music' && result.queue) renderQueue(result.queue);
   if (result.kind === 'music' && result.playId) {
-    renderQueue(result.queue);
     if (!_speaker) return;
     _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));

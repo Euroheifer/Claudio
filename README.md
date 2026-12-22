@@ -35,7 +35,7 @@
 | 「来一首 晴天」「播放 晴天」 | 马上放这首，放完接着放原来的队列 |
 | 「来一首 youtube: lofi」 | 只在指定的来源里找，可以写 `网易云:`、`youtube:`、`spotify:` |
 | 「在 YouTube 上帮我找 5 首汪苏泷的歌」 | DJ 挑歌，也只在你点名的来源里找 |
-| 「搜歌 晴天」 | 只列出找到的歌，不打断正在放的 |
+| 「搜歌 晴天」 | 把找到的几首加到播放列表末尾，不打断正在放的 |
 | 「下一首」「上一首」「暂停」「继续」「静音」 | 跟按钮一样，立刻生效 |
 
 ## 连接音乐
@@ -161,6 +161,7 @@ src/
   context.js           拼给 DJ 的提示词
   scheduler.js         定时节目
   sources/             网易云、YouTube、Spotify，以及按顺序找歌
+  simplify.js          繁体转简体，找歌词时比对歌名用
   lyrics.js            歌词：读网易云的，Spotify 的歌也去那里找
   config.js            设置
   state.js             SQLite：对话、播放记录、每日安排
@@ -212,6 +213,7 @@ Claudio 是个人项目，仅供个人非商业使用，跟下面这些公司都
 - [NeteaseCloudMusicApi](https://www.npmjs.com/package/NeteaseCloudMusicApi)：网易云的非官方接口
 - YouTube Data API 和官方嵌入播放器
 - Spotify Web API 和 Web Playback SDK
+- [OpenCC](https://github.com/BYVoid/OpenCC) 的繁简对照表（Apache 2.0）
 - 字体 Chakra Petch 和 Mr Dafoe（SIL OFL 1.1）
 
 ## 缘起

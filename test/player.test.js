@@ -64,11 +64,22 @@ test('来一首 with no match says so and keeps playing', async t => {
   await player.nowPlaying('A');
 });
 
-test('搜歌 lists what it found without interrupting', async t => {
+test('搜歌 adds what it found to the end of the queue without interrupting', async t => {
   const { player } = await playingQueue(t);
   await player.send('搜歌 X');
-  assert.match(player.chat(), /X - Tester/);
+  assert.match(player.chat(), /X - Tester[\s\S]*已加到播放列表末尾/);
+  assert.deepEqual(player.queue(), ['A', 'B', 'C', 'X']);
   await player.nowPlaying('A');
+  for (const next of ['B', 'C', 'X']) {
+    player.finishTrack();
+    await player.nowPlaying(next);
+  }
+});
+
+test('stray text that another script leaves at the bottom of the page is removed', async t => {
+  const { player: { document } } = await playingQueue(t, ['A']);
+  document.body.append('null');
+  await waitFor(() => !/null/.test(document.body.lastChild.textContent), 'the stray text to go');
 });
 
 test('songs played in the player are remembered once each', async t => {

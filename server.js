@@ -67,6 +67,8 @@ app.post('/api/chat', async (req, res) => {
     if (result.kind === 'music' && result.autoplay && result.hits.length) {
       result.queue = enqueueNext(result.query, result.hits[0]);
       result.playId = result.hits[0].id;
+    } else if (result.kind === 'music' && result.hits.length) {
+      result.queue = enqueueLast(result.query, result.hits);
     }
     state.addMessage('assistant', JSON.stringify(result));
     const shown = forDisplay(result);
@@ -347,6 +349,15 @@ function enqueueNext(query, song) {
   const currentId = state.getPref('now_playing')?.id;
   const at = queue.findIndex(s => s.id === currentId) + 1; // 没在播 → 0，插最前
   const next = queue.toSpliced(at, 0, { query, ...song, status: 'matched' });
+  state.setPref('queue', next);
+  return next;
+}
+
+// 搜到的歌接在队列末尾，不打断正在放的
+function enqueueLast(query, songs) {
+  const queue = state.getPref('queue') ?? [];
+  const fresh = songs.filter(song => !queue.some(s => s.id === song.id));
+  const next = [...queue, ...fresh.map(song => ({ query, ...song, status: 'matched' }))];
   state.setPref('queue', next);
   return next;
 }
