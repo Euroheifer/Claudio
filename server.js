@@ -3,10 +3,11 @@
 process.env.TZ ??= 'Asia/Singapore';
 
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import * as state from './src/state.js';
@@ -15,6 +16,7 @@ import { readUserCorpus } from './src/context.js';
 import * as scheduler from './src/scheduler.js';
 import * as tts from './src/tts.js';
 import * as ncm from './src/ncm.js';
+import { localDay } from './src/time.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,7 +48,12 @@ app.post('/api/chat', async (req, res) => {
 
   state.addMessage('user', message);
   try {
-    const result = await route(message);
+    // id 让客户端识别「HTTP 响应」和「WS 广播」是同一条，指令不会执行两遍
+    const result = { id: randomUUID(), ...await route(message) };
+    if (result.kind === 'music' && result.autoplay && result.hits.length) {
+      result.queue = enqueueNext(result.query, result.hits[0]);
+      result.playId = result.hits[0].id;
+    }
     state.addMessage('assistant', JSON.stringify(result));
     broadcast({ type: 'chat', result });
     res.json(result);
@@ -63,6 +70,20 @@ app.get('/api/now', (_req, res) => {
   res.json(state.getPref('now_playing'));
 });
 
+// 客户端真正开始播一首歌时上报：更新「现在在播」，并记入播放历史（DJ 的记忆）
+app.post('/api/plays', (req, res) => {
+  const { id, name, artists } = req.body ?? {};
+  if (!id || typeof name !== 'string' || !name) {
+    return res.status(400).json({ error: 'id and name required' });
+  }
+  const artist = Array.isArray(artists) ? artists.join(' / ') : '';
+  const track = { id, title: name, artist };
+  state.addPlay({ song_id: String(id), title: name, artist, source: 'ncm' });
+  state.setPref('now_playing', track);
+  broadcast({ type: 'now', track });
+  res.json({ ok: true });
+});
+
 app.get('/api/next', (_req, res) => {
   res.json(state.getPref('queue') ?? []);
 });
@@ -72,8 +93,7 @@ app.get('/api/taste', (_req, res) => {
 });
 
 app.get('/api/plan/today', (_req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
-  res.json(state.getPlan(today));
+  res.json(state.getPlan(localDay()));
 });
 
 app.get('/api/health', (_req, res) => {
@@ -177,7 +197,13 @@ app.get('/api/ncm/stream/:id', async (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=3600');
 
   if (!upstream.body) return res.end();
-  Readable.fromWeb(upstream.body).pipe(res);
+  // pipeline 而不是 pipe：上游中途断开时要接住错误（否则整个进程崩），
+  // 客户端离开时也要关掉上游
+  pipeline(Readable.fromWeb(upstream.body), res, err => {
+    if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+      console.error(`[stream] ${id} interrupted: ${err.message}`);
+    }
+  });
 });
 
 app.get('/api/ncm/lyric/:id', async (req, res) => {
@@ -264,8 +290,20 @@ scheduler.start({ onTick: async ev => {
   }
 }});
 
+// 把点播的歌插到正在播的那首后面，返回新队列。已在队列里就不重复插。
+function enqueueNext(query, song) {
+  const queue = state.getPref('queue') ?? [];
+  if (queue.some(s => s.id === song.id)) return queue;
+  const currentId = state.getPref('now_playing')?.id;
+  const at = queue.findIndex(s => s.id === currentId) + 1; // 没在播 → 0，插最前
+  const next = queue.toSpliced(at, 0, { query, ...song, status: 'matched' });
+  state.setPref('queue', next);
+  return next;
+}
+
 async function resolveAndBroadcastQueue(queries) {
   try {
+    state.setPref('queue', []); // 解析期间 /api/next 不能再返回旧队列
     const items = await ncm.resolveMany(queries);
     state.setPref('queue', items);
     broadcast({ type: 'queue', items });
@@ -283,6 +321,9 @@ const shutdown = () => {
   console.log('\nshutting down...');
   scheduler.stop();
   server.close(() => process.exit(0));
+  // close() 会一直等现有连接；播放器的 WS 和音频流不会自己断
+  for (const ws of clients) ws.terminate();
+  server.closeAllConnections();
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

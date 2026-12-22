@@ -1,4 +1,4 @@
-const VERSION = 'claudio-shell-v6';
+const VERSION = 'claudio-shell-v7';
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.json'];
 
 self.addEventListener('install', e => {

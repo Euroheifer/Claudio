@@ -110,8 +110,9 @@ function appendUser(text) {
   log.scrollTop = log.scrollHeight;
 }
 
+// 返回是否真的有声音可放（没有 TTS 引擎时为 false）
 async function maybeSpeak(text) {
-  if (!text || !text.trim()) return;
+  if (!text || !text.trim()) return false;
   try {
     const r = await fetch('/api/say', {
       method: 'POST',
@@ -119,26 +120,44 @@ async function maybeSpeak(text) {
       body: JSON.stringify({ text }),
     });
     const out = await r.json();
-    if (!out.url) return;
+    if (!out.url) return false;
     const audio = $('#audio');
     audio.src = out.url;
     _source = { kind: 'say' };
     audio.play().catch(() => { /* autoplay blocked outside user gesture */ });
-  } catch { /* ignore */ }
+    return true;
+  } catch { return false; }
 }
 
+// 播报，然后接上 DJ 选的歌（播报放完由 ended 事件接；没声音就直接接）
+async function speakThenPlay({ say, play }) {
+  const spoke = await maybeSpeak(say);
+  if (!spoke && play?.length) startQueue();
+}
+
+const _seenResults = new Set();
+
 function renderResult(result) {
-  // dedupe whichever side arrives second (HTTP 响应 与 WS 广播会两边都来)
-  if (log.lastChild?.dataset?.fingerprint === fingerprint(result)) return;
+  // 同一条结果 HTTP 响应和 WS 广播都会送到，只处理先到的
+  if (result.id) {
+    if (_seenResults.has(result.id)) return;
+    _seenResults.add(result.id);
+  }
 
   const el = document.createElement('div');
   el.className = 'msg dj';
-  el.dataset.fingerprint = fingerprint(result);
 
   if (result.kind === 'cmd') {
-    el.textContent = `→ ${result.action}`;
+    runCommand(result.action);
+    el.textContent = `→ ${result.action === 'mute' && !_audio.muted ? 'unmute' : result.action}`;
   } else if (result.kind === 'music') {
-    el.innerHTML = `🎵 搜索 <b>${escape(result.query)}</b>`;
+    const hits = (result.hits || [])
+      .map(h => `<li>${escape(h.name)} - ${escape((h.artists || []).join(' / '))}</li>`).join('');
+    const outcome = result.error ? `搜索失败: ${escape(result.error)}` : '没找到';
+    el.innerHTML = `
+      <div>🎵 搜索 <b>${escape(result.query)}</b></div>
+      ${hits ? `<ol class="play">${hits}</ol>` : `<div>${outcome}</div>`}
+    `;
   } else if (result.kind === 'claude') {
     const say = escape(result.say || '(无)');
     const plays = (result.play || []).map(s => `<li>${escape(s)}</li>`).join('');
@@ -158,16 +177,14 @@ function renderResult(result) {
   log.appendChild(el);
   log.scrollTop = log.scrollHeight;
 
-  if (result.kind === 'claude' && result.play?.length) {
-    renderQueue(result.play);
+  if (result.kind === 'music' && result.playId) {
+    renderQueue(result.queue);
+    playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
   }
-  if (result.kind === 'claude' && result.say) {
-    maybeSpeak(result.say);
+  if (result.kind === 'claude') {
+    if (result.play?.length) renderQueue(result.play);
+    speakThenPlay(result);
   }
-}
-
-function fingerprint(r) {
-  return `${r.kind}:${r.action ?? ''}:${r.query ?? ''}:${(r.say ?? '').slice(0, 40)}`;
 }
 
 form.addEventListener('submit', async e => {
@@ -205,6 +222,9 @@ form.addEventListener('submit', async e => {
 //   queue[i] -> queue[i+1]（到末尾就停）
 let _playlist = [];
 let _source = null;
+let _resolving = false;       // 队列还在解析成网易云歌曲
+let _startWhenReady = false;  // 解析完就从第一首开始放
+let _reported = false;        // 当前这首是否已上报 /api/plays
 
 function renderNow(track) {
   if (!track || !track.title) {
@@ -239,6 +259,7 @@ function renderRawQueue(items) {
   const ol = $('#queue');
   ol.innerHTML = '';
   _playlist = [];
+  _resolving = items.length > 0;
   $('#queue-count').textContent = `${items.length} TRACK${items.length === 1 ? '' : 'S'}`;
   for (const [i, item] of items.entries()) {
     const num = String(i + 1).padStart(2, '0');
@@ -254,6 +275,7 @@ function renderRawQueue(items) {
 
 function renderResolvedQueue(items) {
   _playlist = items.filter(x => x.status === 'matched');
+  _resolving = false;
   const ol = $('#queue');
   ol.innerHTML = '';
   $('#queue-count').textContent = `${items.length} TRACK${items.length === 1 ? '' : 'S'}`;
@@ -281,6 +303,13 @@ function renderResolvedQueue(items) {
     ol.appendChild(li);
   }
   markCurrentInQueue();
+  if (_startWhenReady) startQueue();
+}
+
+// 从头放队列；还没解析完就等 renderResolvedQueue 来接
+function startQueue() {
+  _startWhenReady = _resolving;
+  if (!_resolving) playQueueIdx(0);
 }
 
 function markCurrentInQueue() {
@@ -298,6 +327,7 @@ function markCurrentInQueue() {
 }
 
 function playQueueIdx(idx) {
+  _startWhenReady = false;
   if (idx < 0 || idx >= _playlist.length) {
     _source = null;
     markCurrentInQueue();
@@ -308,9 +338,23 @@ function playQueueIdx(idx) {
   const audio = $('#audio');
   audio.src = src;
   _source = { kind: 'queue', idx };
+  _reported = false;
   audio.play().catch(e => appendSys(`play failed: ${e.message}`));
   renderNow({ title: item.name, artist: (item.artists || []).join(' / ') });
   markCurrentInQueue();
+}
+
+// 播放历史是 DJ 的记忆。每首只报一次，暂停再继续不算新的。
+function reportPlay() {
+  if (_source?.kind !== 'queue' || _reported) return;
+  const song = _playlist[_source.idx];
+  if (!song) return;
+  _reported = true;
+  fetch('/api/plays', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: song.id, name: song.name, artists: song.artists }),
+  }).catch(() => {});
 }
 
 // ---- audio element wiring ----
@@ -320,13 +364,14 @@ _audio.volume = 0.8;
 _audio.addEventListener('ended', () => {
   if (!_source) { setPlayerState('IDLE'); return; }
   if (_source.kind === 'say') {
-    if (_playlist.length) playQueueIdx(0);
+    if (_playlist.length || _resolving) startQueue();
     else { _source = null; setPlayerState('IDLE'); }
   } else if (_source.kind === 'queue') {
     playQueueIdx(_source.idx + 1);
   }
 });
 
+_audio.addEventListener('playing', reportPlay);
 _audio.addEventListener('play',  () => {
   setPlayerState('PLAYING');
   $('#btn-play').textContent = '❚❚';
@@ -345,23 +390,34 @@ _audio.addEventListener('loadedmetadata', () => {
   $('#dur-time').textContent = fmtTime(_audio.duration);
 });
 
-// transport
-$('#btn-play').addEventListener('click', () => {
-  if (_audio.paused) {
+// transport — 按钮和聊天指令（下一首 / 暂停 / …）走同一套
+const TRANSPORT = {
+  play() {
+    if (!_audio.paused) return;
     if (_audio.src) _audio.play().catch(() => {});
     else if (_playlist.length) playQueueIdx(0);
-  } else {
+  },
+  pause() {
+    _startWhenReady = false;
     _audio.pause();
-  }
-});
-$('#btn-prev').addEventListener('click', () => {
-  if (_source?.kind === 'queue' && _source.idx > 0) playQueueIdx(_source.idx - 1);
-});
-$('#btn-next').addEventListener('click', () => {
-  if (_source?.kind === 'queue') playQueueIdx(_source.idx + 1);
-  else if (_playlist.length) playQueueIdx(0);
-});
+  },
+  prev() {
+    if (_source?.kind === 'queue' && _source.idx > 0) playQueueIdx(_source.idx - 1);
+  },
+  next() {
+    if (_source?.kind === 'queue') playQueueIdx(_source.idx + 1);
+    else if (_playlist.length) playQueueIdx(0);
+  },
+  mute() { _audio.muted = !_audio.muted; },
+};
+
+function runCommand(action) { TRANSPORT[action]?.(); }
+
+$('#btn-play').addEventListener('click', () => runCommand(_audio.paused ? 'play' : 'pause'));
+$('#btn-prev').addEventListener('click', () => runCommand('prev'));
+$('#btn-next').addEventListener('click', () => runCommand('next'));
 $('#btn-stop').addEventListener('click', () => {
+  _startWhenReady = false;
   _audio.pause();
   _audio.currentTime = 0;
   _source = null;
@@ -379,6 +435,7 @@ $('#progress-bar').addEventListener('click', e => {
 
 // volume
 $('#vol').addEventListener('input', e => {
+  _audio.muted = false;
   _audio.volume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
 });
 
@@ -391,7 +448,8 @@ async function loadNow() {
       fetch('/api/next').then(r => r.json()),
     ]);
     if (now) renderNow(now);
-    renderQueue(Array.isArray(next) ? next : []);
+    // 解析期间服务端队列是空的，别把「resolving…」冲掉
+    if (!_resolving || next?.length) renderQueue(Array.isArray(next) ? next : []);
   } catch {}
 }
 

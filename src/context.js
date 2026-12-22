@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as state from './state.js';
+import { localDay } from './time.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -26,6 +27,25 @@ export function readPersona() {
   return readSafe(path.join(ROOT, 'prompts/dj-persona.md'));
 }
 
+// 把 messages 表里的一行变成一句对话；指令、搜歌、报错这些不算对话
+function chatLine({ role, content }) {
+  if (role === 'user') return `用户: ${content}`;
+  let msg;
+  try { msg = JSON.parse(content); } catch { return null; }
+  const dj = role === 'scheduler' ? msg.result : msg;
+  if (!dj?.say) return null;
+  const picks = dj.play?.length ? `（推荐：${dj.play.join('、')}）` : '';
+  return `Claudio: ${dj.say}${picks}`;
+}
+
+function recentChat(input) {
+  const rows = state.getRecentMessages(20);
+  // 当前这句已经入库了，但它在「当前输入」里单独给
+  const last = rows.at(-1);
+  if (last?.role === 'user' && String(last.content).trim() === input) rows.pop();
+  return rows.map(chatLine).filter(Boolean).join('\n');
+}
+
 export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
   const persona = readPersona();
   const corpus = readUserCorpus();
@@ -45,6 +65,7 @@ export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
     timezone: tz,
     localTime: now.toLocaleString('sv-SE', { timeZone: tz, hour12: false }), // YYYY-MM-DD HH:MM:SS
     weekday: now.toLocaleString('en-US', { timeZone: tz, weekday: 'long' }),
+    todayPlan: state.getPlan(localDay(now)),
     ...env,
   }, null, 2);
 
@@ -54,7 +75,7 @@ export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
     `# 1. 角色 / DJ persona\n${persona || '(persona not yet defined)'}`,
     `# 2. 用户品味语料\n${corpusBlock || '(empty)'}`,
     `# 3. 环境\n${envBlock}`,
-    `# 4. 已检索记忆 (recent plays)\n${memoryBlock}`,
+    `# 4. 已检索记忆\n## 最近播放（新 → 旧）\n${memoryBlock}\n\n## 最近对话（旧 → 新）\n${recentChat(input) || '(none yet)'}`,
     `# 5. 当前输入\n${input}`,
     `# 6. 执行轨迹\n${trailBlock}`,
     `# 输出要求\n请回复一个 JSON 对象，键固定为 say / play / reason / segue：\n` +

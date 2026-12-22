@@ -10,7 +10,13 @@ const CMD_PATTERNS = [
   { re: /^(静音|mute)\s*$/i,                    action: 'mute'   },
 ];
 
-const MUSIC_PREFIXES = [/^搜(歌|索)\s+/, /^播放\s+/, /^来一首\s+/, /^play\s+/i];
+// autoplay: 「播放 X」要直接放出来，「搜歌 X」只列结果
+const MUSIC_PREFIXES = [
+  { re: /^搜(歌|索)\s+/, autoplay: false },
+  { re: /^播放\s+/,      autoplay: true  },
+  { re: /^来一首\s+/,    autoplay: true  },
+  { re: /^play\s+/i,     autoplay: true  },
+];
 
 export async function route(message, ctx = {}) {
   const text = String(message ?? '').trim();
@@ -20,14 +26,14 @@ export async function route(message, ctx = {}) {
     if (re.test(text)) return { kind: 'cmd', action };
   }
 
-  for (const re of MUSIC_PREFIXES) {
+  for (const { re, autoplay } of MUSIC_PREFIXES) {
     if (re.test(text)) {
       const query = text.replace(re, '').trim();
       try {
         const hits = await ncm.search(query, { limit: 5 });
-        return { kind: 'music', query, hits };
+        return { kind: 'music', query, autoplay, hits };
       } catch (e) {
-        return { kind: 'music', query, hits: [], error: e.message };
+        return { kind: 'music', query, autoplay, hits: [], error: e.message };
       }
     }
   }
