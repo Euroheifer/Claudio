@@ -57,6 +57,7 @@ node server.js          # npm start 也行
 |---|---|---|
 | POST | `/api/chat` | 用户 ↔ DJ 对话主入口 |
 | GET | `/api/now` | 现在在播什么 |
+| POST | `/api/plays` | 播放器上报开始播放的歌 `{id, name, artists}` → 更新 `/api/now` 和播放历史 |
 | GET | `/api/next` | 队列 |
 | GET | `/api/taste` | 用户语料（4 份合并） |
 | GET | `/api/plan/today` | 今日规划 |

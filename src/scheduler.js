@@ -9,6 +9,7 @@
 import * as state from './state.js';
 import { askClaude } from './claude.js';
 import { buildSystemPrompt } from './context.js';
+import { localDay } from './time.js';
 
 export const TICKS = {
   'plan-today': {
@@ -167,8 +168,7 @@ export async function fire(name, override = {}) {
   state.addMessage('scheduler', JSON.stringify({ kind: name, result, at: Date.now() }));
 
   if (name === 'plan-today' && result.plan) {
-    const today = new Date().toISOString().slice(0, 10);
-    state.setPlan(today, result.plan);
+    state.setPlan(localDay(), result.plan);
   }
 
   const ev = { kind: name, result, at: Date.now() };
