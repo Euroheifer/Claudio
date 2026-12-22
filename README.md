@@ -127,7 +127,9 @@ claudio/
 │   ├── router.js         cmd / music / claude 三向分流
 │   ├── scheduler.js      节律调度 + manual fire
 │   ├── tts.js            Fish + macOS say 双引擎 + hash 缓存
-│   └── ncm.js            NeteaseCloudMusicApi 进程内包装
+│   ├── config.js         设置（设置页 > 环境变量 > 默认）
+│   ├── paths.js          资源目录 / 数据目录
+│   └── sources/          音乐来源：index（按优先级找歌）· ncm · youtube · spotify
 ├── public/                PWA（HTML / CSS / JS / SW / manifest）
 ├── design/background.html 背景图的源文件（画出 public/bg.webp）
 ├── prompts/dj-persona.md  DJ 人设

@@ -40,7 +40,7 @@ test("morning brief is given today's plan", async t => {
 test('a reported play becomes now-playing and DJ memory', async t => {
   const app = await startApp(t);
   await app.post('/api/plays', { id: 7, name: '晴天', artists: ['周杰伦'] });
-  assert.deepEqual(await app.get('/api/now'), { id: 7, title: '晴天', artist: '周杰伦' });
+  assert.deepEqual(await app.get('/api/now'), { id: 7, title: '晴天', artist: '周杰伦', source: 'ncm' });
   await app.post('/api/chat', { message: '再来点类似的' });
   assert.match(app.lastSystemPrompt(), /- 晴天 \/ 周杰伦/);
 });

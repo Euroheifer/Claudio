@@ -1,12 +1,11 @@
 import { spawn } from 'node:child_process';
-
-const CLAUDE_BIN = process.env.CLAUDE_BIN ?? 'claude';
+import * as config from './config.js';
 
 export function askClaude({ prompt, system, timeoutMs = 120_000 } = {}) {
   return new Promise((resolve, reject) => {
     const args = ['-p', '--output-format', 'json'];
     if (system) args.push('--append-system-prompt', system);
-    const cp = spawn(CLAUDE_BIN, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const cp = spawn(config.get('claudeBin') || 'claude', args, { stdio: ['pipe', 'pipe', 'pipe'] });
 
     let out = '';
     let err = '';

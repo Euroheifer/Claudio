@@ -9,13 +9,11 @@ import fs from 'node:fs/promises';
 import { existsSync, mkdirSync } from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import * as config from './config.js';
+import { DATA_DIR } from './paths.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CACHE_DIR = path.join(ROOT, 'cache/tts');
+const CACHE_DIR = path.join(DATA_DIR, 'cache/tts');
 
-const FISH_API_KEY = process.env.FISH_API_KEY;
-const FISH_VOICE_ID = process.env.FISH_VOICE_ID;
 const FISH_ENDPOINT = process.env.FISH_ENDPOINT ?? 'https://api.fish.audio/v1/tts';
 const SAY_VOICE = process.env.SAY_VOICE ?? 'Tingting'; // macOS 中文女声
 
@@ -29,8 +27,8 @@ const EXT_MIME = {
 };
 
 export function engineInfo() {
-  if (FISH_API_KEY) {
-    return { engine: 'fish', voice: FISH_VOICE_ID ?? '(default)' };
+  if (config.get('fishApiKey')) {
+    return { engine: 'fish', voice: config.get('fishVoiceId') || '(default)' };
   }
   if (existsSync('/usr/bin/say')) {
     return { engine: 'macos-say', voice: SAY_VOICE };
@@ -67,7 +65,7 @@ export async function synthesize(text) {
   }
 
   // fresh
-  if (FISH_API_KEY) return synthFish(clean, hash);
+  if (config.get('fishApiKey')) return synthFish(clean, hash);
   if (existsSync('/usr/bin/say')) return synthMacSay(clean, hash);
   throw new Error('no TTS engine available (set FISH_API_KEY or run on macOS)');
 }
@@ -75,12 +73,12 @@ export async function synthesize(text) {
 async function synthFish(text, hash) {
   const file = path.join(CACHE_DIR, `${hash}.mp3`);
   const body = { text, format: 'mp3' };
-  if (FISH_VOICE_ID) body.reference_id = FISH_VOICE_ID;
+  if (config.get('fishVoiceId')) body.reference_id = config.get('fishVoiceId');
 
   const res = await fetch(FISH_ENDPOINT, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${FISH_API_KEY}`,
+      'Authorization': `Bearer ${config.get('fishApiKey')}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),

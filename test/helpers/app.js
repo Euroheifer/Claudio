@@ -76,7 +76,7 @@ export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), voice =
   }
   const mods = path.join(dir, 'node_modules');
   fs.mkdirSync(path.join(mods, 'NeteaseCloudMusicApi'), { recursive: true });
-  for (const m of ['express', 'ws', 'better-sqlite3']) {
+  for (const m of ['express', 'ws']) {
     fs.symlinkSync(path.join(REPO, 'node_modules', m), path.join(mods, m), 'junction');
   }
 
