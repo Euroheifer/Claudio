@@ -105,6 +105,39 @@ test('a video that may not be embedded is skipped with the reason', async t => {
   assert.deepEqual(p.plays().map(x => x.name), ['Y2', 'Y2']);
 });
 
+// 服务端把放不了的 Y1 依次换成 others 里的视频
+const swaps = (queue, others) => ({ 'POST /api/queue/replace': ({ id }) => {
+  const at = queue.findIndex(x => x.id === id);
+  if (!others.length) return { status: 404, body: { error: 'none' } };
+  queue[at] = others.shift();
+  return { body: { id: queue[at].id, queue: [...queue] } };
+} });
+
+test('when a video may not be played here, another upload of the same song plays in its place', async t => {
+  const queue = [Y(1, '周旋'), Y(2)];
+  const p = await open(t, queue, { api: swaps(queue, [Y(3, '周旋 歌词版'), Y(4, '王以太 周旋')]) });
+  p.pick(1);
+  await p.on('youtube', 'Y2');
+  Object.assign(p.window.__yt.bad, { vid1: 150, vid3: 101 });
+  p.pick(0);
+  await p.on('youtube', '王以太 周旋');
+  assert.match(p.chat(), /「周旋」的视频不能在这里放，换成了「王以太 周旋」/);
+  assert.doesNotMatch(p.chat(), /跳过/);
+  assert.deepEqual(p.queue(), ['王以太 周旋', 'Y2']);
+  assert.deepEqual(p.plays().map(x => x.name), ['Y2', '王以太 周旋']);
+});
+
+test('after four other uploads that do not play either, the song is skipped', async t => {
+  const queue = [Y(1), Y(2)];
+  const p = await open(t, queue, { api: swaps(queue, [3, 4, 5, 6, 7, 8].map(n => Y(n))) });
+  p.pick(1);
+  await p.on('youtube', 'Y2');
+  for (const n of [1, 3, 4, 5, 6, 7, 8]) p.window.__yt.bad[`vid${n}`] = 150;
+  p.pick(0);
+  await p.on('youtube', 'Y2');
+  assert.match(p.chat(), /跳过「Y6」/);
+});
+
 test('a late error or end from the previous video does not touch the new one', async t => {
   const p = await open(t, [Y(1), Y(2), Y(3)]);
   p.pick(0);

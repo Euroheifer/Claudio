@@ -268,6 +268,28 @@ app.get('/api/lyrics', async (req, res) => {
   }
 });
 
+// 队列里这个 YouTube 视频放不了：换成同一首歌的另一个视频，位置不变
+app.post('/api/queue/replace', async (req, res) => {
+  const { youtube } = sources.all;
+  const item = (state.getPref('queue') ?? []).find(s => s.id === req.body?.id);
+  if (item?.source !== 'youtube') return res.status(404).json({ error: 'not a YouTube song in the queue' });
+  try {
+    youtube.block(item.id);
+    const wanted = item.wanted ?? youtube.wantedSong(item); // 换过一次后标题就不是原来的了，所以记着
+    const other = await youtube.another(wanted, new Set((state.getPref('queue') ?? []).map(s => s.id)));
+    const queue = state.getPref('queue') ?? []; // 找的时候队列可能变了
+    const at = queue.findIndex(s => s.id === item.id);
+    if (!other || at < 0) return res.status(404).json({ error: '没有别的视频可以换' });
+    const next = queue.with(at, { ...item, ...other, wanted });
+    state.setPref('queue', next);
+    broadcast({ type: 'queue', items: next });
+    res.json({ id: other.id, queue: next });
+  } catch (e) {
+    console.error(`[replace] ${item.id}: ${e.message}`);
+    res.status(502).json({ error: e.message });
+  }
+});
+
 // 手动解析 + 广播队列（既是调试入口，也允许外部直接喂 queue）
 app.post('/api/queue/resolve', async (req, res) => {
   const { queries } = req.body ?? {};

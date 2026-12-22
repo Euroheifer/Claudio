@@ -461,6 +461,28 @@ function skipUnplayable({ message, fatal }) {
   else setPlayerState('PAUSED');
 }
 
+// YouTube 上同一首歌常有好几个视频，这个不让站外播放就换一个（网友上传的也算），都不行才跳过
+const MAX_SWAPS = 4;
+let _swap = null; // { count, from }：这首已经换过几次，原来叫什么
+async function trySwap(song) {
+  const { count = 0, from = song.name } = _swap ?? {};
+  if (count >= MAX_SWAPS) return false;
+  if (_wantsSound) setPlayerState('LOADING');
+  const found = await fetch('/api/queue/replace', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: song.id }),
+  }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  if (_source?.song !== song) return true; // 等的时候已经换歌或停下了
+  if (!found) return false;
+  renderQueue(found.queue);
+  loadQueueIdx(_playlist.findIndex(x => x.id === found.id));
+  _swap = { count: count + 1, from };
+  if (_wantsSound) startEngine();
+  else setPlayerState('PAUSED');
+  return true;
+}
+
 function playQueueIdx(idx, step = 1) {
   _step = step;
   _startWhenReady = false;
@@ -482,6 +504,7 @@ function loadQueueIdx(idx) {
   for (const e of ENGINES) if (e !== _engine) e.stop();
   _source = { idx, song: item };
   _reported = false;
+  _swap = null;
   showScreen(sourceOf(item) === 'youtube'); // 先露出画面，再开始放
   _engine.load(item);
   renderNow({ ...item, title: item.name, artist: (item.artists || []).join(' / ') });
@@ -508,6 +531,7 @@ function onEngine(type, fn) {
 }
 
 onEngine('playing', () => {
+  if (_swap && !_reported) appendSys(`「${_swap.from}」的视频不能在这里放，换成了「${_source.song.name}」`);
   _wantsSound = true;
   setPlayerState('PLAYING');
   reportPlay();
@@ -526,8 +550,11 @@ onEngine('ended', () => {
   else if (_source) playQueueIdx(_source.idx + 1);
 });
 
-onEngine('error', detail => {
-  if (_source) skipUnplayable(detail);
+onEngine('error', async detail => {
+  if (!_source) return;
+  const { song } = _source;
+  if (sourceOf(song) === 'youtube' && !detail.fatal && await trySwap(song)) return;
+  if (_source?.song === song) skipUnplayable(detail);
 });
 
 onEngine('blocked', () => {
