@@ -2,6 +2,7 @@
 import express from 'express';
 import * as config from '../config.js';
 import * as state from '../state.js';
+import { simplify } from '../simplify.js';
 
 export const id = 'youtube';
 export const label = 'YouTube';
@@ -143,5 +144,48 @@ export async function search(query, { limit = 10 } = {}) {
   const key = query.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
   if (!key) return [];
   const cached = loadCache().find(e => e.key === key);
-  return (cached?.tracks ?? await lookup(query, key)).slice(0, limit);
+  const bad = blockedIds();
+  return (cached?.tracks ?? await lookup(query, key)).filter(t => !bad.has(t.id)).slice(0, limit);
+}
+
+// ---- 放不了时换一个视频 ----
+
+// 搜索接口说能嵌入，播放器里还是可能不让放（版权方单独设的、地区限制），放了才知道。记下来，以后不再选它
+const loadBlocked = () => (state.getPref('youtube_blocked') ?? []).filter(b => b.until > Date.now());
+const blockedIds = () => new Set(loadBlocked().map(b => b.id));
+export function block(trackId) {
+  state.setPref('youtube_blocked', [...loadBlocked().filter(b => b.id !== trackId), { id: trackId, until: Date.now() + 30 * 24 * HOUR }].slice(-500));
+}
+
+const NOT_ORIGINAL = /翻唱|伴奏|教学|\b(cover|karaoke|instrumental|reaction|tutorial)\b/i;
+const contains = (text, wanted) => {
+  const all = words(simplify(wanted)); // 网友上传的标题常是繁体
+  const joined = words(simplify(text)).join(' ');
+  return all.length > 0 && all.every(w => (/^[\p{ASCII}]+$/u.test(w) ? ` ${joined} `.includes(` ${w} `) : joined.includes(w)));
+};
+
+// 想听的到底是哪首：歌单里写的是「歌名 - 歌手」；没写全就从视频标题里猜
+export function wantedSong({ query, name, artists, duration }) {
+  const [asked, ...by] = query.split(/\s+[-–—]\s+/);
+  if (by.length) return { title: asked, artists: [by.join(' '), ...artists], duration };
+  const parts = name.replace(/\(.*?\)|\[.*?\]|【.*?】/g, ' ').split(/\s+[-–—]\s+/).map(s => s.trim())
+    .filter(s => s && !artists.some(a => contains(s, a) && contains(a, s)));
+  const title = /《(.+?)》/.exec(name)?.[1] ?? parts.at(-1) ?? name;
+  return { title, artists: contains(query, title) && contains(title, query) ? artists : [query, ...artists], duration };
+}
+
+// 同一首歌的另一个视频，网友上传的也行；没有就返回 null。exclude：已经在队列里的
+export async function another(song, exclude = new Set()) {
+  const near = (t, s) => Boolean(t.duration && song.duration) && Math.abs(t.duration - song.duration) <= s * 1000;
+  const byArtist = t => song.artists.some(a => contains(`${t.name} ${t.artists.join(' ')}`, a));
+  const score = t => (NOT_ORIGINAL.test(t.name) ? 4 : 0) + (byArtist(t) ? 0 : 2) + (near(t, 15) ? 0 : 1);
+  for (const query of [`${song.title} - ${song.artists[0]}`, `${song.title} ${song.artists[0]} 歌词`]) {
+    const [best] = (await search(query, { limit: FETCH_COUNT }))
+      .filter(t => !exclude.has(t.id) && contains(t.name, song.title) && (byArtist(t) || near(t, 5)))
+      // 长得多的是循环或合集，短得多的是片段
+      .filter(t => !t.duration || !song.duration || (t.duration < song.duration * 2 && t.duration > song.duration / 2))
+      .sort((a, b) => score(a) - score(b));
+    if (best) return best;
+  }
+  return null;
 }

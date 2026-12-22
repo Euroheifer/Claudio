@@ -218,3 +218,48 @@ test('youtube: a pick that names it does not fall back to another source', async
   assert.equal(item.status, 'error');
   assert.match(item.error, /YouTube.*503/);
 });
+
+test('youtube: a video that cannot be played here is replaced by another upload of the same song', async t => {
+  const yt = await startYouTube(t, { videos: [
+    video('official', '周旋', 'Yitai Wang - Topic', 'PT3M10S'),
+    video('other', '危险派对', 'Yitai Wang - Topic'),
+    video('cover', '周旋 - 王以太（翻唱）', '小明', 'PT3M10S'),
+    video('live', '王以太《周旋》一小时合集', '循环君', 'PT1H'),
+    video('fan', '【動態歌詞】王以太 - 周旋', '歌词频道', 'PT3M12S'),
+  ] });
+  await yt.app.post('/api/queue/resolve', { queries: ['周旋 - 王以太', '危险派对 - 王以太'] });
+  const before = await yt.app.get('/api/next');
+  assert.equal(before[0].id, 'youtube:official');
+  const searches = yt.count('search');
+  const r = await yt.app.post('/api/queue/replace', { id: 'youtube:official' });
+  assert.equal(r.id, 'youtube:fan');
+  assert.deepEqual((await yt.app.get('/api/next')).map(s => s.id), ['youtube:fan', before[1].id]); // 位置不变
+  assert.equal(yt.count('search'), searches, 'the search was already cached');
+
+  // 换的这个也不行：再换，不会换回来，也不会换成别的歌
+  assert.equal((await yt.app.post('/api/queue/replace', { id: 'youtube:fan' })).id, 'youtube:cover');
+  assert.match((await yt.app.post('/api/queue/replace', { id: 'youtube:cover' })).error, /没有别的视频/);
+  // 以后搜歌也不再选放不了的
+  assert.deepEqual((await yt.find('周旋 - 王以太')).hits.map(h => h.id), ['youtube:other', 'youtube:live']);
+});
+
+test('youtube: the song is still recognised when only the artist was searched for', async t => {
+  const yt = await startYouTube(t, { videos: [
+    video('official', '周旋', 'Yitai Wang - Topic', 'PT3M10S'),
+    video('drama', '周旋 第一集', '电视剧频道', 'PT5M'),
+    video('fan', '王以太 - 周旋 (Lyrics)', 'Some Fan', 'PT3M11S'),
+  ] });
+  await yt.app.post('/api/queue/resolve', { queries: ['youtube: 王以太'] });
+  assert.equal((await yt.app.get('/api/next'))[0].id, 'youtube:official');
+  assert.equal((await yt.app.post('/api/queue/replace', { id: 'youtube:official' })).id, 'youtube:fan');
+  // 电视剧不是这首歌，宁可跳过
+  assert.match((await yt.app.post('/api/queue/replace', { id: 'youtube:fan' })).error, /没有别的视频/);
+});
+
+test('youtube: only YouTube songs in the queue can be replaced', async t => {
+  const yt = await startYouTube(t, { sources: ['ncm'] });
+  await yt.app.post('/api/queue/resolve', { queries: ['A'] });
+  const [a] = await yt.app.get('/api/next');
+  assert.match((await yt.app.post('/api/queue/replace', { id: a.id })).error, /not a YouTube song/);
+  assert.match((await yt.app.post('/api/queue/replace', { id: 'youtube:gone' })).error, /not a YouTube song/);
+});
