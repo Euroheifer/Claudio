@@ -106,14 +106,14 @@ async function main() {
   const idle = quitWhenClosed(app);
   await openWindow(url(), data);
   if (process.platform === 'win32' && sea.isSea()) {
-    keepUpdated({
+    app.setUpdater(keepUpdated({
       exe: process.execPath,
       dir: path.join(data, 'update'),
       current: pkg.version,
       latest: process.env.CLAUDIO_UPDATE_URL, // 只给 smoke.js 用
       notify: app.setNotice,
       onInstalled: idle.hurry, // 关掉窗口马上再打开，也要是新版
-    });
+    }));
   }
 }
 

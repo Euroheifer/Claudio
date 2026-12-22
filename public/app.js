@@ -412,6 +412,18 @@ function markCurrentInQueue() {
     li.setAttribute('aria-current', Boolean(isCurrent));
     idxEl.textContent = isCurrent ? '▶' : num;
   });
+  showCurrentInQueue();
+}
+
+// 队列在自己的框里滚动时，让正在放的这首露出来。只动列表，不动整个页面
+function showCurrentInQueue() {
+  const ol = $('#queue');
+  const li = ol.querySelector('.current');
+  if (!li) return;
+  const box = ol.getBoundingClientRect(), row = li.getBoundingClientRect();
+  if (row.top < box.top || row.bottom > box.bottom) {
+    ol.scrollTop += row.top - box.top - (box.height - row.height) / 2;
+  }
 }
 
 // 从 idx 往 _step 方向找下一首，略过整个放不了的来源；没有就 -1
@@ -697,16 +709,46 @@ async function loadProfile() {
   }
 }
 
+// ---- 检查更新 ----
+const UPDATE_TEXT = {
+  checking: () => '正在检查…',
+  latest: () => '已经是最新版',
+  downloading: s => `发现新版本 ${s.version}，正在下载 ${s.percent}%`,
+  installed: s => `新版本 ${s.version} 已装好，关掉窗口再打开就能用`,
+  failed: s => s.error,
+};
+let _updateTimer = null;
+async function showUpdate(method = 'GET') {
+  clearTimeout(_updateTimer);
+  if (method === 'POST') { // 一点就有反应
+    $('#update-btn').disabled = true;
+    $('#update-state').textContent = UPDATE_TEXT.checking();
+  }
+  let s;
+  try {
+    s = await fetch('/api/update', { method }).then(r => r.json());
+  } catch {
+    s = { phase: 'failed', error: '连不上 Claudio，重新打开试试' };
+  }
+  const busy = s.phase === 'checking' || s.phase === 'downloading';
+  $('#update').hidden = s.phase === 'unsupported';
+  $('#update-btn').disabled = busy;
+  $('#update-state').textContent = UPDATE_TEXT[s.phase]?.(s) ?? '';
+  clearTimeout(_updateTimer);
+  if (busy) _updateTimer = setTimeout(showUpdate, 700);
+}
+$('#update-btn').addEventListener('click', () => showUpdate('POST'));
+
 // ---- settings view ----
 async function loadSettings() {
   loadSourceSettings();
+  showUpdate();
   $('#set-server').textContent = location.origin;
   $('#set-ws').textContent = ws?.readyState === 1 ? 'open' : 'closed';
   try {
     const h = await fetch('/api/health').then(r => r.json());
     $('#set-uptime').textContent = `${Math.round(h.uptime)}s`;
     $('#set-version').textContent = `v${h.version}`;
-    $('#set-notice').textContent = h.notice ?? '';
   } catch {
     $('#set-uptime').textContent = '?';
   }

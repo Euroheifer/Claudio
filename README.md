@@ -24,7 +24,7 @@
 
 第一次打开时，Windows 可能会弹出「Windows 已保护你的电脑」。这是因为 exe 没有代码签名。确认是从上面的链接下载的，就点「更多信息」→「仍要运行」。
 
-关掉窗口，程序会自己退出。有新版本时，它会在后台下载好，下次打开就是新的。
+关掉窗口，程序会自己退出。有新版本时，它会在后台下载好，下次打开就是新的。想马上看有没有新版，到 Settings 最下面点「检查更新」。
 
 ## 可以跟 DJ 说什么
 
@@ -182,6 +182,7 @@ test/                  测试
 | GET | `/api/taste`、`/api/plan/today` | 口味文件、今天的安排 |
 | GET、PUT | `/api/settings` | 设置。只能在本机改，密钥不会回传 |
 | GET | `/api/health` | 版本和运行状态 |
+| GET、POST | `/api/update` | 更新进度、立刻检查更新。只有 exe 支持 |
 | GET | `/api/scheduler` | 定时节目和下次时间 |
 | POST | `/api/scheduler/fire/:name` | 立刻触发一个定时节目 |
 | POST | `/api/hook/calendar` | 送一个日历事件进来 `{title, starts_at, …}` |
