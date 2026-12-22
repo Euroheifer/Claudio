@@ -59,4 +59,6 @@ export async function resolve(text) {
   }
 }
 
-export const resolveMany = queries => Promise.all(queries.map(resolve));
+// 同一首歌只留第一次出现的：界面靠 id 认位置。没找到的没有 id，都留着
+export const resolveMany = async queries => (await Promise.all(queries.map(resolve)))
+  .filter((s, i, all) => !s.id || all.findIndex(x => x.id === s.id) === i);

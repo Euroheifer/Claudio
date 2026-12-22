@@ -56,9 +56,8 @@ const forDisplay = result => (Array.isArray(result?.play)
 
 app.post('/api/chat', async (req, res) => {
   const { message } = req.body ?? {};
-  if (!message) return res.status(400).json({ error: 'message required' });
+  if (!message || typeof message !== 'string') return res.status(400).json({ error: 'message required' });
 
-  state.addMessage('user', message);
   // id 让客户端识别「HTTP 响应」和「WS 广播」是同一条，指令不会执行两遍
   const id = randomUUID();
   const onSay = say => broadcast({ type: 'say', id, say }); // DJ 写到哪，界面显示到哪
@@ -68,9 +67,13 @@ app.post('/api/chat', async (req, res) => {
       result.queue = enqueueNext(result.query, result.hits[0]);
       result.playId = result.hits[0].id;
     } else if (result.kind === 'music' && result.hits.length) {
+      await listReady;
       result.queue = enqueueLast(result.query, result.hits);
     }
-    state.addMessage('assistant', JSON.stringify(result));
+    if (result.kind === 'claude') { // 指令和搜歌不是对话，记下来会把真正的对话挤出 DJ 的记忆
+      state.addMessage('user', message);
+      state.addMessage('assistant', JSON.stringify(result));
+    }
     const shown = forDisplay(result);
     broadcast({ type: 'chat', result: shown });
     res.json(shown);
@@ -176,7 +179,7 @@ app.get('/api/ncm/login/check', async (req, res) => {
     const r = await ncm.loginQrCheck(String(key));
     if (r.code === 803 && r.cookie) {
       ncm.setCookie(r.cookie);
-      const s = await ncm.status();
+      const s = await ncm.status().catch(() => ({})); // 已经登录成功了，只是没拿到昵称
       return res.json({ code: 803, message: r.message, profile: s.profile ?? null });
     }
     res.json({ code: r.code, message: r.message });
@@ -281,8 +284,7 @@ app.post('/api/queue/replace', async (req, res) => {
     const at = queue.findIndex(s => s.id === item.id);
     if (!other || at < 0) return res.status(404).json({ error: '没有别的视频可以换' });
     const next = queue.with(at, { ...item, ...other, wanted });
-    state.setPref('queue', next);
-    broadcast({ type: 'queue', items: next });
+    queueEdited(next);
     res.json({ id: other.id, queue: next });
   } catch (e) {
     console.error(`[replace] ${item.id}: ${e.message}`);
@@ -301,6 +303,7 @@ app.post('/api/queue/add', async (req, res) => {
   if (typeof query !== 'string' || !query.trim()) return res.status(400).json({ error: 'query required' });
   const song = await sources.resolve(query); // 查不成也不会 throw
   if (song.status !== 'matched') return res.status(404).json({ error: song.error ?? `没找到「${song.query}」` });
+  await listReady;
   if ((state.getPref('queue') ?? []).some(s => s.id === song.id)) return res.status(409).json({ error: `「${song.name}」已经在播放列表里了` });
   const queue = enqueueLast(song.query, [song]);
   queueEdited(queue);
@@ -367,6 +370,7 @@ let notice = null; // 桌面版要告诉用户的话（新版本装好了）；�
 
 wss.on('connection', ws => {
   clients.add(ws);
+  ws.on('error', () => {}); // 对方发来坏数据：ws 会断开它，没人接这个事件的话整个进程会退出
   ws.send(JSON.stringify({ type: 'hello', ts: Date.now(), notice }));
   ws.on('close', () => clients.delete(ws));
 });
@@ -385,9 +389,12 @@ function setNotice(text) {
 
 scheduler.start({ onTick: async ev => {
   broadcast({ type: 'tick', ev: { ...ev, result: forDisplay(ev.result) } });
-  if (ev.result?.play?.length) {
-    resolveAndBroadcastQueue(ev.result.play);
-  }
+  if (!ev.result?.play?.length) return;
+  if (ev.kind !== 'mood-check') return resolveAndBroadcastQueue(ev.result.play);
+  // 整点只是顺便推荐：接在末尾，不打断正在听的，也不换掉用户自己排的列表
+  const songs = (await sources.resolveMany(ev.result.play)).filter(s => s.status === 'matched');
+  await listReady;
+  queueEdited(enqueueLast('', songs));
 }});
 
 // 把点播的歌插到正在播的那首后面，返回新队列。已在队列里就不重复插。
@@ -410,15 +417,15 @@ function enqueueLast(query, songs) {
   return next;
 }
 
-async function resolveAndBroadcastQueue(queries) {
-  try {
-    state.setPref('queue', []); // 解析期间 /api/next 不能再返回旧队列
-    const items = await sources.resolveMany(queries);
+// DJ 的歌单写进队列了才算好。要往末尾加歌的先等它，不然会被歌单盖掉
+let listReady = Promise.resolve();
+function resolveAndBroadcastQueue(queries) {
+  state.setPref('queue', []); // 解析期间 /api/next 不能再返回旧队列
+  const mine = listReady = sources.resolveMany(queries).then(items => {
+    if (listReady !== mine) return listReady; // 找的时候又来了一份新歌单，以新的为准
     state.setPref('queue', items);
     broadcast({ type: 'queue', items });
-  } catch (e) {
-    console.error('[resolveQueue]', e);
-  }
+  }).catch(e => console.error('[resolveQueue]', e));
 }
 
 const PORT = process.env.PORT ?? 8080;

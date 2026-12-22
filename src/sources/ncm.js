@@ -4,7 +4,7 @@
 //   登录拿到的 cookie 落库，重启不丢
 //
 // 公开函数：
-//   search / songUrl / lyric / recommend
+//   search / songUrl / lyric
 //   loginQrKey / loginQrCreate / loginQrCheck / loginStatus / logout
 //   getCookie / setCookie / clearCookie / status
 
@@ -16,6 +16,7 @@ export const label = '网易云';
 export const ready = () => true; // 不登录也能搜
 
 const ENV_COOKIE = process.env.NCM_COOKIE || '';
+const TIMEOUT = Number(process.env.NCM_TIMEOUT_MS) || 15_000; // 环境变量只给测试用
 
 export function getCookie() {
   return state.getPref('ncm_cookie') || ENV_COOKIE || '';
@@ -33,7 +34,10 @@ export function clearCookie() {
 // 统一转成 Error，调用方才拿得到 e.message
 async function callAnon(fn, params = {}) {
   try {
-    return await fn(params);
+    // 包自己没有超时；一首歌一直没回音，整份歌单都出不来
+    return await Promise.race([fn(params), new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('网易云太久没有回应')), TIMEOUT).unref();
+    })]);
   } catch (e) {
     if (e instanceof Error) throw e;
     const { msg, message, code } = e?.body ?? {};
@@ -50,21 +54,17 @@ function call(fn, params = {}) {
 export async function status() {
   const cookie = getCookie();
   if (!cookie) return { loggedIn: false };
-  try {
-    const r = await nm.login_status({ cookie });
-    const profile = r.body?.data?.profile ?? r.body?.profile ?? null;
-    if (profile?.userId) {
-      return {
-        loggedIn: true,
-        profile: {
-          userId: profile.userId,
-          nickname: profile.nickname,
-          avatarUrl: profile.avatarUrl,
-        },
-      };
-    }
-  } catch { /* fall through */ }
-  return { loggedIn: false };
+  const r = await callAnon(nm.login_status, { cookie });
+  const profile = r.body?.data?.profile ?? r.body?.profile ?? null;
+  if (!profile?.userId) return { loggedIn: false };
+  return {
+    loggedIn: true,
+    profile: {
+      userId: profile.userId,
+      nickname: profile.nickname,
+      avatarUrl: profile.avatarUrl,
+    },
+  };
 }
 
 // ---- login (QR) ----
@@ -78,7 +78,6 @@ export async function loginQrCreate(key) {
   const r = await callAnon(nm.login_qr_create, { key, qrimg: true });
   return {
     qrimg: r.body?.data?.qrimg ?? null,
-    qrurl: r.body?.data?.qrurl ?? null,
   };
 }
 
@@ -96,7 +95,7 @@ export async function loginQrCheck(key) {
 export async function logout() {
   const cookie = getCookie();
   if (cookie) {
-    try { await nm.logout({ cookie }); } catch { /* best effort */ }
+    try { await callAnon(nm.logout, { cookie }); } catch { /* best effort */ }
   }
   clearCookie();
 }
@@ -139,29 +138,4 @@ export async function lyric(songId) {
     lrc: r.body?.lrc?.lyric ?? '',
     tlyric: r.body?.tlyric?.lyric ?? '',
   };
-}
-
-export async function recommend({ limit = 30 } = {}) {
-  if (getCookie()) {
-    try {
-      const r = await call(nm.recommend_songs);
-      const dailySongs = r.body?.data?.dailySongs;
-      if (r.status === 200 && Array.isArray(dailySongs)) {
-        return dailySongs.map(s => ({
-          id: s.id,
-          name: s.name,
-          artists: (s.ar ?? []).map(a => a.name),
-          album: s.al?.name ?? null,
-        }));
-      }
-    } catch { /* fall through to public */ }
-  }
-  const r = await call(nm.personalized, { limit });
-  if (r.status !== 200) return [];
-  return (r.body?.result ?? []).map(p => ({
-    kind: 'playlist',
-    id: p.id,
-    name: p.name,
-    picUrl: p.picUrl,
-  }));
 }

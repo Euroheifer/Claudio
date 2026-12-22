@@ -1,7 +1,7 @@
 // 节律调度
 // - daily plan-today @ 07:00
 // - daily morning-brief @ 09:00
-// - hourly mood-check on the top of every hour
+// - hourly mood-check on the top of every hour（7 点、9 点让给上面两个）
 // - 通过 onTick 回调把结果广播给 WS 客户端
 //
 // 关掉定时：SCHEDULER_DISABLED=1（手动 fire 仍可用）
@@ -133,7 +133,8 @@ function nextDaily(hour, minute) {
 function nextTopOfHour() {
   const now = new Date();
   const next = new Date(now);
-  next.setHours(next.getHours() + 1, 0, 0, 0);
+  const taken = Object.values(TICKS).filter(t => t.schedule.kind === 'daily').map(t => t.schedule.hour);
+  do next.setHours(next.getHours() + 1, 0, 0, 0); while (taken.includes(next.getHours()));
   return next.getTime();
 }
 
@@ -173,10 +174,6 @@ export async function fire(name, override = {}) {
   const ev = { kind: name, result, at: Date.now() };
   onTickCb(ev);
   return ev;
-}
-
-export function listTicks() {
-  return Object.keys(TICKS);
 }
 
 // 外部日历事件触发 DJ 即兴

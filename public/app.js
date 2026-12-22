@@ -98,7 +98,7 @@ function handleEvent(msg) {
       appendSys(`[${ev.kind}] error: ${ev.error}`);
     } else if (ev.result) {
       appendSys(`[scheduler · ${ev.kind}]`);
-      renderResult({ kind: 'claude', ...ev.result });
+      renderResult({ kind: 'claude', later: ev.kind === 'mood-check', ...ev.result });
     }
     return;
   }
@@ -185,6 +185,7 @@ function renderResult(result) {
     el.innerHTML = `
       <div>${say}</div>
       ${plays ? `<ol class="play">${plays}</ol>` : ''}
+      ${plays && result.later ? '<div class="reason">会加到播放列表末尾</div>' : ''}
       ${reason}
     `;
   } else if (result.error) {
@@ -208,7 +209,7 @@ function renderResult(result) {
     _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
   }
-  if (result.kind === 'claude' && result.play?.length) {
+  if (result.kind === 'claude' && result.play?.length && !result.later) {
     renderQueue(result.play);
     if (_speaker) startQueue();
   }

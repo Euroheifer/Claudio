@@ -289,3 +289,32 @@ test('deleting the song that plays goes on with the one after it, and stops afte
   await waitFor(() => player.state() === 'IDLE', 'the player to stop');
   assert.deepEqual(player.queue(), []);
 });
+
+test('the hourly check only adds songs at the end: no interruption, no sound while paused', async t => {
+  const { app, player } = await playingQueue(t);
+  app.djReplies({ say: '换点慢的', play: ['X', 'A'] });
+  await app.post('/api/scheduler/fire/mood-check');
+  await queueIs(player, ['A', 'B', 'C', 'X']);
+  assert.ok(player.title().startsWith('A'));
+  await player.send('暂停');
+  app.djReplies({ say: '再来一首', play: ['Y'] });
+  await app.post('/api/scheduler/fire/mood-check');
+  await queueIs(player, ['A', 'B', 'C', 'X', 'Y']);
+  assert.deepEqual([player.state(), player.sounding()], ['PAUSED', []]);
+  assert.match(player.chat(), /会加到播放列表末尾/);
+});
+
+test('a NetEase song that never answers is skipped', async t => {
+  let first = true;
+  const app = await startApp(t, { onAudio(_req, res) { if (first) first = false; else res.end('audio'); } });
+  await app.post('/api/queue/resolve', { queries: ['A', 'B'] });
+  const player = await openPlayer(t, app);
+  await waitFor(() => player.queue().length === 2, 'queue');
+  const { setTimeout: real } = player.window;
+  player.window.setTimeout = (fn, ms) => real(fn, ms >= 20_000 ? 300 : ms); // 不真的等 20 秒
+  player.click('#queue li');
+  await player.nowPlaying('B');
+  assert.match(player.chat(), /跳过「A」：网易云太久没有回应/);
+  await new Promise(r => setTimeout(r, 400)); // 正常放着的歌不会被计时器打断
+  await player.nowPlaying('B');
+});

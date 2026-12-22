@@ -39,7 +39,7 @@ process.stdin.resume().on('end', async () => {
 });
 `;
 
-// 任何关键词都命中一首同名歌；含 "nohit" 的查不到，含 "locked" 的搜得到但没有播放地址（VIP）
+// 任何关键词都命中一首同名歌；含 "nohit" 的查不到，含 "locked" 的搜得到但没有播放地址（VIP），含 "slow" 的要等一会儿
 const fakeNcm = (audioBase, qrDown, lyrics) => `
 const unreachable = () => { throw { status: 502, body: { code: 502, msg: 'getaddrinfo ENOTFOUND music.163.com' }, cookie: [] }; };
 exports.login_qr_key = async () => ${qrDown} ? unreachable() : { status: 200, body: { data: { unikey: 'k' } } };
@@ -52,7 +52,7 @@ exports.search = async ({ keywords }) => {
   if (keywords === 'offline') unreachable();
   if (keywords === 'refused') throw { status: 400, body: { code: -460 }, cookie: [] };
   if (keywords.includes('locked')) locked.add(String(idOf(keywords)));
-  await new Promise(r => setTimeout(r, 50));
+  await new Promise(r => setTimeout(r, keywords.includes('slow') ? 400 : 50));
   return { status: 200, body: { result: { songs: keywords.includes('nohit') ? [] : [
     { id: idOf(keywords), name: keywords, artists: [{ name: 'Tester' }], duration: 1000 },
   ] } } };

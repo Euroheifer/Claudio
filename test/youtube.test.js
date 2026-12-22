@@ -233,7 +233,7 @@ test('youtube: a video that cannot be played here is replaced by another upload 
     video('live', '王以太《周旋》一小时合集', '循环君', 'PT1H'),
     video('fan', '【動態歌詞】王以太 - 周旋', '歌词频道', 'PT3M12S'),
   ] });
-  await yt.app.post('/api/queue/resolve', { queries: ['周旋 - 王以太', '危险派对 - 王以太'] });
+  await yt.app.post('/api/queue/resolve', { queries: ['周旋 - 王以太', '网易云: 危险派对'] });
   const before = await yt.app.get('/api/next');
   assert.equal(before[0].id, 'youtube:official');
   const searches = yt.count('search');
@@ -259,6 +259,18 @@ test('youtube: the song is still recognised when only the artist was searched fo
   assert.equal((await yt.app.get('/api/next'))[0].id, 'youtube:official');
   assert.equal((await yt.app.post('/api/queue/replace', { id: 'youtube:official' })).id, 'youtube:fan');
   // 电视剧不是这首歌，宁可跳过
+  assert.match((await yt.app.post('/api/queue/replace', { id: 'youtube:fan' })).error, /没有别的视频/);
+});
+
+test('youtube: a song asked for as "singer - title" is not replaced by another song of that singer', async t => {
+  const yt = await startYouTube(t, { videos: [
+    video('official', '周杰倫 Jay Chou【晴天 Sunny Day】-Official Music Video', '周杰倫 Jay Chou', 'PT4M30S'),
+    video('other', '周杰倫 Jay Chou【稻香 Rice Field】-Official Music Video', '周杰倫 Jay Chou', 'PT3M43S'),
+    video('fan', '晴天 周杰伦 歌词版', '网友', 'PT4M29S'),
+  ] });
+  await yt.app.post('/api/queue/resolve', { queries: ['周杰伦 - 晴天'] });
+  assert.equal((await yt.app.get('/api/next'))[0].id, 'youtube:official');
+  assert.equal((await yt.app.post('/api/queue/replace', { id: 'youtube:official' })).id, 'youtube:fan');
   assert.match((await yt.app.post('/api/queue/replace', { id: 'youtube:fan' })).error, /没有别的视频/);
 });
 

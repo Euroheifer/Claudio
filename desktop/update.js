@@ -1,9 +1,9 @@
 // 自动更新：看 GitHub 上最新的 release → 后台下载 → 核对 SHA-256 → 换掉自己，下次打开就是新版。
 // Windows 不让覆盖正在运行的 exe，但可以给它改名，所以旧的先挪成 .old，下次启动再删。
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
 const LATEST = 'https://api.github.com/repos/Euroheifer/Claudio/releases/latest';
 const DOWNLOAD_PAGE = 'https://github.com/Euroheifer/Claudio/releases/latest';
@@ -57,20 +57,15 @@ export async function download({ url, sha256 }, dir, onPercent = () => {}) {
   const have = sizeOf(file);
   const res = await get(url, have ? { Range: `bytes=${have}-` } : {});
   if (res.status !== 416) { // 416 = 已经下完了
-    const out = fs.createWriteStream(file, { flags: res.status === 206 ? 'a' : 'w' });
-    await once(out, 'open');
     let done = res.status === 206 ? have : 0;
     const total = done + Number(res.headers.get('content-length'));
-    try {
-      for await (const chunk of res.body) {
-        if (!out.write(chunk)) await once(out, 'drain');
+    await pipeline(res.body, async function* (chunks) {
+      for await (const chunk of chunks) {
         done += chunk.length;
         if (total) onPercent(Math.min(100, Math.floor(done / total * 100)));
+        yield chunk;
       }
-    } finally {
-      out.end();
-      await once(out, 'close');
-    }
+    }, fs.createWriteStream(file, { flags: res.status === 206 ? 'a' : 'w' }));
   } else await res.body?.cancel();
   if (await hashOf(file) !== sha256) {
     fs.rmSync(file, { force: true });

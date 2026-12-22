@@ -168,7 +168,8 @@ const contains = (text, wanted) => {
 // 想听的到底是哪首：歌单里写的是「歌名 - 歌手」；没写全就从视频标题里猜
 export function wantedSong({ query, name, artists, duration }) {
   const [asked, ...by] = query.split(/\s+[-–—]\s+/);
-  if (by.length) return { title: asked, artists: [by.join(' '), ...artists], duration };
+  // 也有人写「歌手 - 歌名」，所以只认写下的两半都在的视频；再认频道名的话，会换成同一个歌手的别的歌
+  if (by.length) return { title: asked, artists: [by.join(' ')], duration };
   const parts = name.replace(/\(.*?\)|\[.*?\]|【.*?】/g, ' ').split(/\s+[-–—]\s+/).map(s => s.trim())
     .filter(s => s && !artists.some(a => contains(s, a) && contains(a, s)));
   const title = /《(.+?)》/.exec(name)?.[1] ?? parts.at(-1) ?? name;

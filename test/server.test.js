@@ -176,3 +176,48 @@ test('only the exe can update itself, so from source there is nothing to check',
   const app = await startApp(t);
   assert.deepEqual(await app.get('/api/update'), { phase: 'unsupported' });
 });
+
+const queued = async app => (await app.get('/api/next')).map(s => s.name);
+
+test('a song added while the DJ list is still being looked up is kept, at the end', async t => {
+  const app = await startApp(t);
+  app.djReplies({ play: ['slow', 'B'] });
+  await app.post('/api/chat', { message: '放点歌' });
+  assert.equal((await app.post('/api/queue/add', { query: 'Mine' })).song.name, 'Mine');
+  assert.deepEqual(await queued(app), ['slow', 'B', 'Mine']);
+});
+
+test('of two DJ lists being looked up at once, the later one wins', async t => {
+  const app = await startApp(t);
+  app.djReplies({ play: ['slow old'] });
+  await app.post('/api/chat', { message: '一' });
+  app.djReplies({ play: ['new'] });
+  await app.post('/api/chat', { message: '二' });
+  await new Promise(r => setTimeout(r, 700));
+  assert.deepEqual(await queued(app), ['new']);
+});
+
+test('the same song picked twice is in the list once; songs not found all stay', async t => {
+  const app = await startApp(t);
+  const { items } = await app.post('/api/queue/resolve', { queries: ['A', 'nohit 1', 'A', 'nohit 2', 'B'] });
+  assert.deepEqual(items.map(s => s.query), ['A', 'nohit 1', 'nohit 2', 'B']);
+});
+
+test('commands do not push the conversation out of the DJ memory', async t => {
+  const app = await startApp(t);
+  await app.post('/api/chat', { message: '我叫小明' });
+  for (let i = 0; i < 12; i++) await app.post('/api/chat', { message: '下一首' });
+  await app.post('/api/chat', { message: '我叫什么' });
+  assert.match(app.lastSystemPrompt(), /用户: 我叫小明/);
+  assert.doesNotMatch(app.lastSystemPrompt(), /下一首/);
+});
+
+test('broken data on the WebSocket only closes that connection', async t => {
+  const app = await startApp(t);
+  const ws = new WebSocket(app.wsUrl);
+  await once(ws, 'open');
+  ws._socket.write(Buffer.from([0xff, 0xff, 0xff, 0xff]));
+  await once(ws, 'close');
+  assert.equal((await app.get('/api/health')).ok, true);
+  assert.equal(app.proc.exitCode, null);
+});
