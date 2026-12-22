@@ -75,6 +75,8 @@ function handleEvent(msg) {
   }
   if (msg.type === 'queue') {
     renderQueue(msg.items ?? []);
+    const failed = (msg.items ?? []).filter(x => x.status === 'error');
+    if (failed.length) appendSys(`${failed.length} 首歌没查成: ${failed[0].error}`);
     return;
   }
   if (msg.type === 'tick') {
@@ -305,7 +307,7 @@ function renderResolvedQueue(items) {
       li.innerHTML = `
         <span class="idx">${num}</span>
         <span class="name muted">${escape(item.query)}</span>
-        <span class="artists" style="color:var(--err)">未匹配</span>
+        <span class="artists" style="color:var(--err)">${item.status === 'error' ? '搜索失败' : '未匹配'}</span>
       `;
     }
     ol.appendChild(li);
@@ -605,7 +607,9 @@ async function startNCMLogin() {
     $('#ncm-qr-wrap').hidden = false;
     pollNCMLogin(r.key);
   } catch (e) {
-    $('#ncm-qr-status').textContent = `失败: ${e.message}`;
+    // 没有二维码可看，写到一直可见的状态行
+    $('#ncm-qr-wrap').hidden = true;
+    $('#ncm-state').textContent = `获取二维码失败: ${e.message}`;
   } finally {
     btn.disabled = false;
   }
@@ -627,7 +631,7 @@ async function pollNCMLogin(key) {
     }
     if (r.code === 802) status.textContent = '请在手机上确认';
     else if (r.code === 801) status.textContent = '等待扫码';
-    else status.textContent = `状态码 ${r.code}`;
+    else status.textContent = r.error ? `查询失败: ${r.error}` : `状态码 ${r.code}`;
     _ncmPoll = setTimeout(() => pollNCMLogin(key), 2000);
   } catch (e) {
     $('#ncm-qr-status').textContent = `轮询失败: ${e.message}`;

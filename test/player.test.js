@@ -243,3 +243,31 @@ test('搜歌 says why when NetEase cannot be reached', async t => {
   assert.doesNotMatch(player.chat(), /没找到/);
   await player.nowPlaying('A');
 });
+
+test('DJ picks that could not be looked up are not called unmatched', async t => {
+  const app = await startApp(t);
+  const player = await openPlayer(t, app);
+  app.djReplies({ say: '来点歌', play: ['offline', 'nohit', 'P'] });
+  await player.send('放点音乐');
+  await player.nowPlaying('P');
+  assert.equal(player.queueText().match(/搜索失败/g)?.length, 1);
+  assert.equal(player.queueText().match(/未匹配/g)?.length, 1);
+  assert.match(player.chat(), /1 首歌没查成: getaddrinfo ENOTFOUND music\.163\.com/);
+});
+
+test('a QR code that cannot be created says why', async t => {
+  const app = await startApp(t, { qrDown: true });
+  const player = await openPlayer(t, app);
+  player.click('[data-view="settings"].tab');
+  await waitFor(() => player.visibleText('#ncm-state') === '未登录', 'login state');
+  player.click('#ncm-login-btn');
+  await waitFor(() => /获取二维码失败: getaddrinfo ENOTFOUND/.test(player.visibleText('#ncm-state')), 'visible reason');
+  assert.equal(player.visibleText('#ncm-qr-status'), '');
+});
+
+test('losing NetEase while waiting for the scan says why', async t => {
+  const app = await startApp(t);
+  const player = await openPlayer(t, app);
+  player.click('#ncm-login-btn');
+  await waitFor(() => /查询失败: getaddrinfo ENOTFOUND/.test(player.visibleText('#ncm-qr-status')), 'visible reason');
+});
