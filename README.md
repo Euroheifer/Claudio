@@ -66,7 +66,9 @@ YouTube 的 key 和 Spotify 的 Client ID 怎么申请，Settings 页面上有�
 
 ### DJ 说找不到 Claude Code，或者还没登录
 
-打开 PowerShell 运行 `claude`，按提示登录。装在特别的位置时，到 Settings 的 DJ 一栏填上它的完整路径。
+Claude Code 和 Claude 桌面应用是两个程序，只装桌面应用不够。按上面第 1 步装好，在 PowerShell 里运行 `claude`，按提示登录，不用重启 Claudio。
+
+已经装了还是找不到，就在 PowerShell 里运行 `where.exe claude`，把显示的路径填到 Settings 的 DJ 一栏。
 
 ### 有些歌被跳过
 
