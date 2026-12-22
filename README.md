@@ -11,7 +11,9 @@
 ## 五分钟跑起来
 
 ```bash
+git clone https://github.com/Euroheifer/Claudio.git claudio
 cd claudio
+npm install             # 首次运行、或拉取更新之后
 node server.js          # npm start 也行
 # 打开 http://localhost:8080
 ```
