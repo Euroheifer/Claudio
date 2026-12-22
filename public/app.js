@@ -70,6 +70,10 @@ function handleEvent(msg) {
     renderResult(msg.result);
     return;
   }
+  if (msg.type === 'say') {
+    renderWriting(msg);
+    return;
+  }
   if (msg.type === 'now') {
     showServerNow(msg.track);
     return;
@@ -113,40 +117,25 @@ function appendUser(text) {
   log.scrollTop = log.scrollHeight;
 }
 
-// 同一个原因只说一次，不然 DJ 每开口一回就报一遍
-let _sayError = '';
-function sayFailed(message) {
-  if (message !== _sayError) appendSys(`DJ 开不了口：${message}`);
-  _sayError = message;
-}
-
-// 返回是否真的有声音可放（没有 TTS 引擎时为 false）
-async function maybeSpeak(text, hasPicks) {
-  if (!text || !text.trim()) return false;
-  try {
-    const r = await fetch('/api/say', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
-    });
-    const out = await r.json();
-    if (out.error) sayFailed(out.error);
-    if (!out.url) return false;
-    const then = hasPicks ? 'queue' : interruptedSong(); // 换之前记下进度
-    for (const e of ENGINES) if (e !== audio) e.pause(); // 只是暂停：YouTube 的画面留着，等会儿接着放
-    _engine = audio;
-    _source = { kind: 'say', then };
-    audio.load(out);
-    startEngine();
-    return true;
-  } catch { return false; }
-}
-
-// 播报，然后接上 DJ 选的歌（播报放完由 ended 事件接；没声音就直接接）
-async function speakThenPlay({ say, play }) {
-  const hasPicks = play?.length > 0;
-  const spoke = await maybeSpeak(say, hasPicks);
-  if (!spoke && hasPicks) startQueue();
+// DJ 正在写的话：id → 气泡。写完换成 renderResult 画的那个
+const _writing = new Map();
+function renderWriting({ id, say }) {
+  if (_seenResults.has(id)) return;
+  let el = _writing.get(id);
+  if (say === null) { // 出错了，原因由 HTTP 响应说
+    el?.remove();
+    _writing.delete(id);
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'msg dj is-writing';
+    el.setAttribute('aria-busy', 'true'); // 读屏等写完再念
+    log.appendChild(el);
+    _writing.set(id, el);
+  }
+  el.textContent = say;
+  log.scrollTop = log.scrollHeight;
 }
 
 const _seenResults = new Set();
@@ -188,7 +177,10 @@ function renderResult(result) {
     el.textContent = JSON.stringify(result);
   }
 
-  log.appendChild(el);
+  const writing = _writing.get(result.id);
+  _writing.delete(result.id);
+  if (writing) writing.replaceWith(el);
+  else log.appendChild(el);
   log.scrollTop = log.scrollHeight;
 
   if (result.kind === 'music' && result.playId) {
@@ -197,9 +189,9 @@ function renderResult(result) {
     _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
   }
-  if (result.kind === 'claude') {
-    if (result.play?.length) renderQueue(result.play);
-    if (_speaker) speakThenPlay(result);
+  if (result.kind === 'claude' && result.play?.length) {
+    renderQueue(result.play);
+    if (_speaker) startQueue();
   }
 }
 
@@ -230,19 +222,15 @@ form.addEventListener('submit', async e => {
 // ---- now / queue / 播放链 ----
 //
 // 播放链路状态机：
-//   _source = { kind: 'say', then }          — 当前正在放 TTS，放完接 then：
-//               'queue'                         DJ 选了新歌，从头放队列
-//               { id, time, playing, … }        没选新歌，回到被打断的那首
-//               null                            本来就没在放，安静
-//             { kind: 'queue', idx: N, song } — 当前正在放队列第 N 首（队列可能随后换掉，所以记下歌本身）
-//             null                            — 空闲
+//   _source = { idx: N, song } — 当前正在放队列第 N 首（队列可能随后换掉，所以记下歌本身）
+//             null           — 空闲
 // 声音从 _engine 出（见 engines.js），同一时刻只有它能响。它的事件推动状态机：
-//   ended   say -> then；queue[i] -> queue[i+1]（到末尾就停）
+//   ended   queue[i] -> queue[i+1]（到末尾就停）
 //   error   skipUnplayable()：跳到下一首能放的
 // 其它引擎迟到的事件一律不理
 const audio = new Engines.AudioEngine($('#audio'));
 const ENGINE = {
-  ncm: audio, // DJ 说话也用它
+  ncm: audio,
   youtube: new Engines.YouTubeEngine($('#screen')),
   spotify: new Engines.SpotifyEngine(),
 };
@@ -342,7 +330,7 @@ function renderResolvedQueue(items) {
   _playlist = items.filter(x => x.status === 'matched');
   _resolving = false;
   // 队列换了，正在放的这首可能挪了位置，也可能不在里面了（-1，放完从头开始）
-  if (_source?.kind === 'queue') _source.idx = _playlist.findIndex(x => x.id === _source.song.id);
+  if (_source) _source.idx = _playlist.findIndex(x => x.id === _source.song.id);
   const ol = $('#queue');
   ol.innerHTML = '';
   $('#queue-count').textContent = `${items.length} TRACK${items.length === 1 ? '' : 'S'}`;
@@ -386,14 +374,6 @@ function startQueue() {
   playQueueIdx(0);
 }
 
-// 播报要用 <audio>，先记下正在放的歌。连着播报时沿用上一段记下的。
-function interruptedSong() {
-  if (_source?.kind === 'say') return _source.then;
-  if (_source?.kind !== 'queue') return null;
-  const { song } = _source;
-  return { id: song.id, time: _engine.position, playing: _wantsSound, reported: _reported };
-}
-
 function goIdle() {
   _lastId = null;
   _source = null;
@@ -404,29 +384,8 @@ function goIdle() {
   markCurrentInQueue();
 }
 
-function afterSpeech(then) {
-  if (then === 'queue') return startQueue();
-  const idx = then ? _playlist.findIndex(x => x.id === then.id) : -1;
-  if (idx < 0) { // 本来就没在放，或者播报期间队列换掉了
-    goIdle();
-    if (then?.playing) startQueue();
-    return;
-  }
-  loadQueueIdx(idx, then.time);
-  _reported = then.reported;
-  if (then.playing) startEngine();
-  else {
-    _wantsSound = false;
-    setPlayerState('PAUSED');
-  }
-}
-
-// 当前这首在队列里的位置；播报时算被打断的那首；没有则 -1
-function currentIdx() {
-  if (_source?.kind === 'queue') return _source.idx;
-  const id = _source?.then?.id;
-  return id ? _playlist.findIndex(x => x.id === id) : -1;
-}
+// 当前这首在队列里的位置；没有则 -1
+const currentIdx = () => _source?.idx ?? -1;
 
 function markCurrentInQueue() {
   const lis = $$('.queue li');
@@ -434,11 +393,11 @@ function markCurrentInQueue() {
     const num = String(i + 1).padStart(2, '0');
     const idxEl = li.querySelector('.idx');
     if (!idxEl) return;
-    const isCurrent = _source?.kind === 'queue'
+    const isCurrent = _source
       && li.classList.contains('matched')
       && Number(li.dataset.idx) === _source.idx;
-    li.classList.toggle('current', isCurrent);
-    li.setAttribute('aria-current', isCurrent);
+    li.classList.toggle('current', Boolean(isCurrent));
+    li.setAttribute('aria-current', Boolean(isCurrent));
     idxEl.textContent = isCurrent ? '▶' : num;
   });
 }
@@ -489,14 +448,14 @@ function startEngine() {
   _engine.play();
 }
 
-function loadQueueIdx(idx, position = 0) {
+function loadQueueIdx(idx) {
   const item = _playlist[idx];
   _engine = ENGINE[sourceOf(item)];
   for (const e of ENGINES) if (e !== _engine) e.stop();
-  _source = { kind: 'queue', idx, song: item };
+  _source = { idx, song: item };
   _reported = false;
   showScreen(sourceOf(item) === 'youtube'); // 先露出画面，再开始放
-  _engine.load(item, { position });
+  _engine.load(item);
   renderNow({ ...item, title: item.name, artist: (item.artists || []).join(' / ') });
   renderTime();
   markCurrentInQueue();
@@ -504,7 +463,7 @@ function loadQueueIdx(idx, position = 0) {
 
 // 播放历史是 DJ 的记忆。每首只报一次，暂停再继续不算新的。
 function reportPlay() {
-  if (_source?.kind !== 'queue' || _reported) return;
+  if (!_source || _reported) return;
   const { song } = _source;
   _reported = true;
   fetch('/api/plays', {
@@ -524,7 +483,7 @@ onEngine('playing', () => {
   setPlayerState('PLAYING');
   reportPlay();
 });
-// 轮不到它的时候自己响了（比如 DJ 说话时点了 YouTube 画面）：按回去
+// 轮不到它的时候自己响了（比如切歌后又点了 YouTube 画面）：按回去
 for (const e of ENGINES) e.addEventListener('playing', () => { if (e !== _engine) e.pause(); });
 
 onEngine('paused', () => {
@@ -534,14 +493,12 @@ onEngine('paused', () => {
 });
 
 onEngine('ended', () => {
-  if (_source?.kind === 'say') afterSpeech(_source.then);
-  else if (_startWhenReady) goIdle(); // DJ 的新歌单还在找，找到就从头放
-  else if (_source?.kind === 'queue') playQueueIdx(_source.idx + 1);
+  if (_startWhenReady) goIdle(); // DJ 的新歌单还在找，找到就从头放
+  else if (_source) playQueueIdx(_source.idx + 1);
 });
 
 onEngine('error', detail => {
-  if (_source?.kind === 'say') afterSpeech(_source.then);
-  else if (_source?.kind === 'queue') skipUnplayable(detail);
+  if (_source) skipUnplayable(detail);
 });
 
 onEngine('blocked', () => {
@@ -554,7 +511,7 @@ onEngine('time', renderTime);
 
 // ---- 进度 ----
 function songDuration() {
-  return _engine.duration || (_source?.song?.duration ?? 0) / 1000; // 还没加载好时用搜索结果里的
+  return _engine.duration || (_source?.song.duration ?? 0) / 1000; // 还没加载好时用搜索结果里的
 }
 
 function renderTime() {
@@ -688,7 +645,7 @@ $('#btn-prev').addEventListener('click', () => { becomeSpeaker(); runCommand('pr
 $('#btn-next').addEventListener('click', () => { becomeSpeaker(); runCommand('next'); });
 $('#btn-stop').addEventListener('click', () => {
   _startWhenReady = false;
-  const id = _source?.song?.id ?? _source?.then?.id;
+  const id = _source?.song.id;
   goIdle();
   _lastId = id;
 });

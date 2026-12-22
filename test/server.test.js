@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import { test } from 'node:test';
+import { partialSay } from '../src/claude.js';
 import WebSocket from 'ws';
 import { startApp, waitFor } from './helpers/app.js';
 
@@ -104,4 +106,43 @@ test('a failed NetEase call reports the reason', async t => {
 test('a NetEase refusal without a message reports its code', async t => {
   const app = await startApp(t);
   assert.equal((await app.get('/api/ncm/search?q=refused')).error, '网易云返回错误 -460');
+});
+
+test('claude is asked for a DJ only, without its tools, plugins and coding prompt', async t => {
+  const app = await startApp(t);
+  await app.post('/api/chat', { message: '你好' });
+  const [args] = app.djCalls();
+  for (const flag of ['--system-prompt-file', '--safe-mode', '--strict-mcp-config', '--tools=', '--no-session-persistence']) {
+    assert.ok(args.includes(flag), flag);
+  }
+  assert.equal(fs.existsSync(args[args.indexOf('--system-prompt-file') + 1]), false, 'the prompt file is removed');
+});
+
+test('an older claude that does not know an option still answers, and is not asked again', async t => {
+  const app = await startApp(t);
+  app.djRefuses(['--safe-mode', '--effort']);
+  assert.equal((await app.post('/api/chat', { message: '你好' })).say, '你好');
+  assert.equal(app.djCalls().length, 3);
+  assert.equal((await app.post('/api/chat', { message: '在吗' })).say, '你好');
+  assert.equal(app.djCalls().length, 4);
+  assert.equal(app.djCalls().at(-1).includes('low'), false);
+  app.djRefuses(['--system-prompt-file']);
+  assert.match((await app.post('/api/chat', { message: '在吗' })).error, /unknown option '--system-prompt-file'/);
+});
+
+test('partial replies: only complete characters of say are shown', () => {
+  assert.equal(partialSay('{"sa'), '');
+  assert.equal(partialSay('{"say": "晚上'), '晚上');
+  assert.equal(partialSay('{"say":"他说\\"好\\'), '他说"好');
+  assert.equal(partialSay('{"say":"a\\n\\u4f'), 'a\n');
+  assert.equal(partialSay('```json\n{"say":"好了","play":["x"]}'), '好了');
+});
+
+test('the DJ picks are looked up at the same time, and stay in order', async t => {
+  const app = await startApp(t);
+  const queries = Array.from({ length: 12 }, (_, i) => `歌${i}`);
+  const t0 = performance.now();
+  const { items } = await app.post('/api/queue/resolve', { queries }); // 每首要 50 毫秒
+  assert.ok(performance.now() - t0 < 400);
+  assert.deepEqual(items.map(x => x.name), queries);
 });

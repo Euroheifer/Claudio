@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
 import * as config from './config.js';
 
 const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -58,70 +60,100 @@ const NOT_FOUND = '找不到 Claude Code，DJ 说不了话。请先安装 Claude
 let extraEnv = async () => ({});
 export function setExtraEnv(fn) { extraEnv = fn; }
 
-export async function askClaude({ prompt, system, timeoutMs = 120_000 } = {}) {
+// 只要一个会说话的 DJ：不载入编程用的提示词、工具、插件和 MCP（那些有三万多 token，每句话都要重读一遍）。
+// 登录、模型、~/.claude/settings.json 里的代理和自定义地址照常生效。
+const LEAN = [
+  ['--safe-mode'],
+  ['--strict-mcp-config'],
+  ['--tools='],
+  ['--effort', 'low'],
+  ['--no-session-persistence'],
+  ['--include-partial-messages'],
+];
+const unsupported = new Set(); // 旧版 claude 不认识的选项，碰到一次就不再给
+
+// onSay(目前写出来的 say)：边写边回报
+export async function askClaude({ prompt, system, onSay, timeoutMs = 120_000 } = {}) {
   const claude = resolveClaude(config.get('claudeBin'));
   if (!claude) throw new Error(NOT_FOUND);
   const env = { ...process.env, ...await extraEnv() };
 
-  const args = [...claude.args, '-p', '--output-format', 'json'];
-  let tmp = null;
-  if (system && process.platform === 'win32') {
-    // Windows 的命令行最长 32767 个字符，口味语料一长就超了，改用文件传
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-'));
-    const file = path.join(tmp, 'system.md');
-    fs.writeFileSync(file, system);
-    args.push('--append-system-prompt-file', file);
-  } else if (system) {
-    args.push('--append-system-prompt', system);
-  }
+  // Windows 的命令行最长 32767 个字符，口味语料一长就超了，所以用文件传
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-'));
+  const file = path.join(tmp, 'system.md');
+  fs.writeFileSync(file, system ?? '');
+  const required = [...claude.args, '-p', '--output-format', 'stream-json', '--verbose', '--system-prompt-file', file];
   try {
-    return await runClaude(claude.file, args, { env, prompt, timeoutMs });
+    for (;;) {
+      const lean = LEAN.filter(([flag]) => !unsupported.has(flag));
+      try {
+        return await runClaude(claude.file, [...required, ...lean.flat()], { env, prompt, onSay, timeoutMs });
+      } catch (e) {
+        const unknown = /unknown option '([^']+)'/.exec(e.message)?.[1];
+        if (!lean.some(([flag]) => flag === unknown)) throw e;
+        unsupported.add(unknown);
+      }
+    }
   } finally {
-    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-function runClaude(file, args, { env, prompt, timeoutMs }) {
+function runClaude(file, args, { env, prompt, onSay, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const cp = spawn(file, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     cp.stdout.setEncoding('utf8'); // 汉字可能正好被切在两个 chunk 中间
     cp.stderr.setEncoding('utf8');
 
-    let out = '';
     let err = '';
+    let other = '';      // stdout 里不是 JSON 的行，出错时可能就是原因
+    let result = null;   // 最后那条 { type: 'result' }
+    let written = '';
+    let said = '';
     const timer = setTimeout(() => {
       cp.kill('SIGTERM');
       reject(new Error(`claude timeout after ${timeoutMs}ms`));
     }, timeoutMs);
 
-    cp.stdout.on('data', d => { out += d; });
+    const onLine = line => {
+      let msg;
+      try { msg = JSON.parse(line); } catch { other += `${line}\n`; return; }
+      if (msg.type === 'result') result = msg;
+      const delta = msg.type === 'stream_event' && msg.event?.delta;
+      if (!onSay || delta?.type !== 'text_delta') return;
+      written += delta.text;
+      const say = partialSay(written);
+      if (say && say !== said) onSay(said = say);
+    };
+    const lines = readline.createInterface({ input: cp.stdout, crlfDelay: Infinity });
+    lines.on('line', onLine);
+    const allRead = once(lines, 'close');
+
     cp.stderr.on('data', d => { err += d; });
     cp.stdin.on('error', () => {}); // claude 没读完就退出了：原因看退出码，别让 EPIPE 弄崩整个进程
     cp.on('error', e => {
       clearTimeout(timer);
       reject(e.code === 'ENOENT' ? new Error(NOT_FOUND) : e);
     });
-    cp.on('close', code => {
+    cp.on('close', async code => {
       clearTimeout(timer);
-      if (code !== 0) {
-        const detail = err || out;
-        if (/\/login|not logged in|invalid api key/i.test(detail)) {
-          return reject(new Error('Claude Code 还没登录：打开终端运行一次 claude，按提示登录后再试。'));
-        }
-        return reject(new Error(`claude exited ${code}: ${detail}`));
+      await allRead;
+      if (code === 0 && result && !result.is_error) return resolve(parseDjResponse(result.result ?? ''));
+      const detail = result?.result || err || other;
+      if (/\/login|not logged in|invalid api key/i.test(detail)) {
+        return reject(new Error('Claude Code 还没登录：打开终端运行一次 claude，按提示登录后再试。'));
       }
-      try {
-        const envelope = JSON.parse(out);
-        const text = envelope.result ?? envelope.text ?? '';
-        const parsed = parseDjResponse(text);
-        resolve({ ...parsed, raw: envelope });
-      } catch (e) {
-        reject(new Error(`parse error: ${e.message}\nstdout: ${out.slice(0, 500)}`));
-      }
+      reject(new Error(`claude exited ${code}: ${detail.trim().slice(0, 500) || '没有回复'}`));
     });
 
     cp.stdin.end(prompt ?? '');
   });
+}
+
+// 从还没写完的 JSON 里取出 say 目前的内容
+export function partialSay(text) {
+  const body = /"say"\s*:\s*"((?:[^"\\]|\\u[0-9a-f]{4}|\\[^u])*)/i.exec(text)?.[1];
+  try { return body ? JSON.parse(`"${body}"`) : ''; } catch { return ''; }
 }
 
 function parseDjResponse(text) {
@@ -135,9 +167,8 @@ function parseDjResponse(text) {
         say: typeof obj.say === 'string' ? obj.say : text,
         play: Array.isArray(obj.play) ? obj.play : [],
         reason: typeof obj.reason === 'string' ? obj.reason : '',
-        segue: typeof obj.segue === 'string' ? obj.segue : '',
       };
     } catch {}
   }
-  return { say: text, play: [], reason: '', segue: '' };
+  return { say: text, play: [], reason: '' };
 }

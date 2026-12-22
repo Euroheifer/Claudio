@@ -8,8 +8,6 @@ const FIELDS = {
   youtubeApiKey:   { env: 'YOUTUBE_API_KEY', secret: true },
   spotifyClientId: { env: 'SPOTIFY_CLIENT_ID' },
   claudeBin:       { env: 'CLAUDE_BIN' },
-  fishApiKey:      { env: 'FISH_API_KEY', secret: true },
-  fishVoiceId:     { env: 'FISH_VOICE_ID' },
 };
 
 const saved = () => state.getPref('settings') ?? {};

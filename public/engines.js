@@ -84,7 +84,7 @@ class Engine extends EventTarget {
   }
 }
 
-// ---- <audio>：网易云的歌和 DJ 说话 ----
+// ---- <audio>：网易云 ----
 
 async function whyNoSong(id) {
   try {
@@ -116,7 +116,7 @@ class AudioEngine extends Engine {
   load(track, { position = 0 } = {}) {
     this.begin(track);
     this.failing = false;
-    this.el.src = track.url ?? `/api/ncm/stream/${track.id}`;
+    this.el.src = `/api/ncm/stream/${track.id}`;
     if (position) this.el.currentTime = position;
   }
 
@@ -146,7 +146,7 @@ class AudioEngine extends Engine {
     const { track } = this;
     if (!track || this.failing) return;
     this.failing = true;
-    const message = track.url ? '语音放不出来' : await whyNoSong(track.id);
+    const message = await whyNoSong(track.id);
     if (this.track === track) this.fail({ message });
   }
 }
@@ -183,7 +183,7 @@ class YouTubeEngine extends Engine {
   get duration() { return this.started ? this.#player.getDuration() : 0; }
 
   load(track, { position = 0 } = {}) {
-    // DJ 说完话回到同一首：原地接着放，不重新加载（也就不会再来一遍广告）
+    // 停着的时候又点了同一首：原地接着放，不重新加载（也就不会再来一遍广告）
     if (this.track?.id === track.id && this.started && !this.sounding && !this.broken) {
       if (Math.abs(this.position - position) > 1) this.seek(position);
       return;

@@ -41,7 +41,8 @@ export function claudioHealth(port) {
       res.on('close', () => {
         try {
           const h = JSON.parse(body);
-          resolve(h.ok === true && typeof h.uptime === 'number' && typeof h.tts?.engine === 'string' ? h : null);
+          // 0.1.0 没有 app 这一项，靠 tts 认
+          resolve(h.ok === true && typeof h.uptime === 'number' && (h.app === 'claudio' || h.tts) ? h : null);
         } catch { resolve(null); }
       });
     });

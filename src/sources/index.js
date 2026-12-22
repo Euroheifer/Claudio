@@ -50,8 +50,4 @@ export async function resolve(query) {
   }
 }
 
-export async function resolveMany(queries) {
-  const out = [];
-  for (const q of queries) out.push(await resolve(q));
-  return out;
-}
+export const resolveMany = queries => Promise.all(queries.map(resolve));

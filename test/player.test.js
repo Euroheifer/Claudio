@@ -82,7 +82,7 @@ test('songs played in the player are remembered once each', async t => {
   assert.deepEqual(plays, ['- B / Tester', '- A / Tester']);
 });
 
-test('without a voice engine the DJ picks start on their own', async t => {
+test('DJ picks start on their own', async t => {
   const app = await startApp(t);
   const player = await openPlayer(t, app);
   app.djReplies({ say: '来点歌', play: ['P', 'Q'] });
@@ -90,87 +90,65 @@ test('without a voice engine the DJ picks start on their own', async t => {
   await player.nowPlaying('P');
 });
 
-test('without a voice engine, talk without picks does not touch the music', async t => {
+test('talking to the DJ never touches the music, and nothing is read aloud', async t => {
   const { app, player } = await playingQueue(t);
   await player.send('下一首');
+  await player.nowPlaying('B');
+  player.audio.currentTime = 42;
   app.djReplies({ say: '只是聊聊' });
   await player.send('你好');
-  await new Promise(r => setTimeout(r, 200));
-  await player.nowPlaying('B');
-});
-
-const ABC = ['A', 'B', 'C'];
-const VOICE = { voice: true };
-
-test('hourly talk without picks resumes the song where it was, then carries on', async t => {
-  const { app, player } = await playingQueue(t, ABC, VOICE);
-  await player.send('下一首');
-  await player.nowPlaying('B');
-  player.audio.currentTime = 42;
   await app.post('/api/scheduler/fire/mood-check');
-  await player.speaking();
-  player.finishTrack();
+  await waitFor(() => player.chat().match(/只是聊聊/g)?.length === 2, 'both replies');
   await player.nowPlaying('B');
   assert.equal(player.audio.currentTime, 42);
-  player.finishTrack();
-  await player.nowPlaying('C');
-});
-
-test('a song resumed after talk is not remembered twice', async t => {
-  const { app, player } = await playingQueue(t, ABC, VOICE);
-  await player.send('你好');
-  await player.speaking();
-  player.finishTrack();
-  await player.nowPlaying('A');
-  await player.send('下一首');
-  await waitFor(async () => (await app.get('/api/now'))?.title === 'B', 'now playing B');
-  await app.post('/api/chat', { message: '聊聊' });
-  assert.deepEqual(app.lastSystemPrompt().match(/^- .* \/ Tester$/gm), ['- B / Tester', '- A / Tester']);
-});
-
-test('talk leaves a paused song paused, and 继续 picks it up', async t => {
-  const { player } = await playingQueue(t, ABC, VOICE);
-  player.audio.currentTime = 42;
   await player.send('暂停');
-  await player.send('你好');
-  await player.speaking();
-  player.finishTrack();
+  await player.send('在吗');
   assert.equal(player.audio.paused, true);
-  await player.send('继续');
-  await player.nowPlaying('A');
-  assert.equal(player.audio.currentTime, 42);
+  assert.equal(player.requests.some(r => /say|tts/.test(r.path)), false);
 });
 
 test('talk with nothing playing does not start the old queue', async t => {
-  const app = await startApp(t, VOICE);
-  await app.post('/api/queue/resolve', { queries: ABC });
+  const app = await startApp(t);
+  await app.post('/api/queue/resolve', { queries: ['A', 'B'] });
   const player = await openPlayer(t, app);
-  await waitFor(() => player.queue().length === 3, 'queue');
+  await waitFor(() => player.queue().length === 2, 'queue');
   await player.send('你好');
-  await player.speaking();
-  player.finishTrack();
   assert.equal(player.audio.paused, true);
   player.click('#btn-play');
   await player.nowPlaying('A');
 });
 
-test('下一首 during talk skips from the interrupted song', async t => {
-  const { player } = await playingQueue(t, ABC, VOICE);
-  await player.send('下一首');
-  await player.nowPlaying('B');
-  await player.send('你好');
-  await player.speaking();
-  await player.send('下一首');
-  await player.nowPlaying('C');
-});
-
 test('talk with picks moves on to the new songs', async t => {
-  const { app, player } = await playingQueue(t, ABC, VOICE);
+  const { app, player } = await playingQueue(t);
   app.djReplies({ say: '换一批', play: ['P', 'Q'] });
   await player.send('换点别的');
-  await player.speaking();
-  player.finishTrack();
   await player.nowPlaying('P');
+});
+
+test('the reply shows up while the DJ is still writing, in one bubble', async t => {
+  const app = await startApp(t);
+  const player = await openPlayer(t, app);
+  const bubbles = () => [...player.document.querySelectorAll('.msg.dj')];
+  app.djReplies({ say: '雨天就听点慢的，不着急，先从这一首开始吧' });
+  app.holdDj(true);
+  const sent = player.send('下雨了');
+  await waitFor(() => bubbles()[0]?.textContent.startsWith('雨天'), 'the first words');
+  assert.ok(bubbles()[0].classList.contains('is-writing'));
+  assert.doesNotMatch(bubbles()[0].textContent, /开始吧/);
+  app.holdDj(false);
+  await sent;
+  assert.equal(bubbles().length, 1);
+  assert.match(bubbles()[0].textContent, /雨天就听点慢的，不着急，先从这一首开始吧/);
+  assert.equal(player.document.querySelector('.is-writing'), null);
+});
+
+test('when the DJ fails, the half-written bubble goes away and the reason is shown', async t => {
+  const app = await startApp(t);
+  const player = await openPlayer(t, app);
+  app.djFails('Not logged in · Please run /login');
+  await player.send('你好');
+  await waitFor(() => !player.document.querySelector('.is-writing'), 'no bubble left');
+  assert.match(player.chat(), /还没登录/);
 });
 
 test('an unplayable song is skipped, with a note', async t => {
@@ -226,14 +204,6 @@ test('a song failing while paused does not start the next one', async t => {
   assert.equal(player.audio.paused, true);
   await player.send('继续');
   await player.nowPlaying('B');
-});
-
-test('speech that fails to load still gives the music back', async t => {
-  const { player } = await playingQueue(t, ABC, VOICE);
-  await player.send('你好');
-  await player.speaking();
-  player.failLoading();
-  await player.nowPlaying('A');
 });
 
 test('搜歌 says why when NetEase cannot be reached', async t => {

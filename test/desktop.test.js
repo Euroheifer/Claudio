@@ -89,7 +89,7 @@ test('a free port is used as is', async t => {
 test('a running Claudio is recognised, any other program is skipped', async t => {
   const other = await listen(t, claudio({ ok: true }));
   const silent = await listen(t, net.createServer(s => s.end('hi')));
-  const ours = await listen(t, claudio({ ok: true, uptime: 9, tts: { engine: 'none' } }));
+  const ours = await listen(t, claudio({ ok: true, uptime: 9, app: 'claudio' }));
   const { port, running } = await choosePort(tempDir(t), { ports: [other, silent, ours], retry });
   assert.equal(port, ours);
   assert.equal(running.uptime, 9);

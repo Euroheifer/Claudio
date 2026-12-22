@@ -13,7 +13,6 @@ import * as state from './src/state.js';
 import { route } from './src/router.js';
 import { readUserCorpus } from './src/context.js';
 import * as scheduler from './src/scheduler.js';
-import * as tts from './src/tts.js';
 import * as config from './src/config.js';
 import { allowed, isLocal } from './src/guard.js';
 import * as sources from './src/sources/index.js';
@@ -47,16 +46,17 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '256kb' }));
 app.use(express.static(path.join(APP_ROOT, 'public'), { extensions: ['html'] }));
-app.use('/tts', express.static(path.join(DATA_DIR, 'cache/tts')));
 
 app.post('/api/chat', async (req, res) => {
   const { message } = req.body ?? {};
   if (!message) return res.status(400).json({ error: 'message required' });
 
   state.addMessage('user', message);
+  // id 让客户端识别「HTTP 响应」和「WS 广播」是同一条，指令不会执行两遍
+  const id = randomUUID();
+  const onSay = say => broadcast({ type: 'say', id, say }); // DJ 写到哪，界面显示到哪
   try {
-    // id 让客户端识别「HTTP 响应」和「WS 广播」是同一条，指令不会执行两遍
-    const result = { id: randomUUID(), ...await route(message) };
+    const result = { id, ...await route(message, { onSay }) };
     if (result.kind === 'music' && result.autoplay && result.hits.length) {
       result.queue = enqueueNext(result.query, result.hits[0]);
       result.playId = result.hits[0].id;
@@ -69,6 +69,7 @@ app.post('/api/chat', async (req, res) => {
     }
   } catch (e) {
     console.error('[chat]', e);
+    onSay(null); // 收回写了一半的话
     res.status(500).json({ error: e.message });
   }
 });
@@ -105,7 +106,7 @@ app.get('/api/plan/today', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, uptime: process.uptime(), tts: tts.engineInfo() });
+  res.json({ ok: true, app: 'claudio', uptime: process.uptime() });
 });
 
 // ---- 设置 / 音乐来源 ----
@@ -250,18 +251,6 @@ app.post('/api/queue/resolve', async (req, res) => {
     broadcast({ type: 'queue', items });
     res.json({ items });
   } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.post('/api/say', async (req, res) => {
-  const { text } = req.body ?? {};
-  if (!text) return res.status(400).json({ error: 'text required' });
-  try {
-    const out = await tts.synthesize(text);
-    res.json(out);
-  } catch (e) {
-    console.error('[say]', e);
     res.status(500).json({ error: e.message });
   }
 });

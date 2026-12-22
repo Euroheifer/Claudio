@@ -1,4 +1,4 @@
-// 在真的 Windows 上把 Claudio.exe 跑一遍：启动 → Edge 窗口连上 → 语音 → 关窗口后退出
+// 在真的 Windows 上把 Claudio.exe 跑一遍：启动 → Edge 窗口连上 → 聊天和搜歌 → 关窗口后退出
 //   node desktop/smoke.js dist/Claudio.exe
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -43,7 +43,7 @@ const exe = spawn(path.resolve(process.argv[2]), [], { env: { ...process.env, CL
 const exited = once(exe, 'exit');
 try {
   const health = await waitFor('the server', async () => (await request('/api/health')).json(), 60_000);
-  assert.equal(health.tts.engine, 'windows-speech');
+  assert.equal(health.app, 'claudio');
   ok('server is up');
 
   assert.match(await (await request('/')).text(), /<title>Claudio<\/title>/);
@@ -55,18 +55,6 @@ try {
   await waitFor('the page to load in Edge', () => fs.readdirSync(path.join(data, 'browser'), { recursive: true })
     .some(f => /Service Worker.(ScriptCache|CacheStorage)/.test(f)), 60_000);
   ok('Edge opened the page');
-
-  const english = await post('/api/say', { text: 'Good evening, this is Claudio.' });
-  assert.equal(english.status, 200, JSON.stringify(english.body));
-  const wav = Buffer.from(await (await request(english.body.url)).arrayBuffer());
-  assert.equal(wav.subarray(0, 4).toString(), 'RIFF');
-  assert.ok(wav.length > 20_000, `only ${wav.length} bytes of speech`);
-  ok(`Windows speech works (${wav.length} bytes)`);
-
-  // 这台机器不一定装了中文语音：要么念出来，要么说清楚缺什么
-  const chinese = await post('/api/say', { text: '晚上好，这里是 Claudio。' });
-  assert.ok(chinese.body.url || /没有中文语音/.test(chinese.body.error), JSON.stringify(chinese.body));
-  ok(`Chinese speech: ${chinese.body.url ? 'works' : 'explains the missing voice'}`);
 
   const chat = await post('/api/chat', { message: '你好' });
   assert.match(chat.body.error ?? '', /找不到 Claude Code/);
