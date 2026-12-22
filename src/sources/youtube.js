@@ -150,11 +150,12 @@ export async function search(query, { limit = 10 } = {}) {
 
 // ---- 放不了时换一个视频 ----
 
-// 搜索接口说能嵌入，播放器里还是可能不让放（版权方单独设的、地区限制），放了才知道。记下来，以后不再选它
-const loadBlocked = () => (state.getPref('youtube_blocked') ?? []).filter(b => b.until > Date.now());
+// 搜索接口说能嵌入，播放器里还是可能不让放（版权方单独设的、地区限制），放了才知道。记下来，以后不再选它。
+// 0.3.1 的窗口开在 127.0.0.1，记下的多半是误报，所以换了个名字从头记
+const loadBlocked = () => (state.getPref('youtube_refused') ?? []).filter(b => b.until > Date.now());
 const blockedIds = () => new Set(loadBlocked().map(b => b.id));
 export function block(trackId) {
-  state.setPref('youtube_blocked', [...loadBlocked().filter(b => b.id !== trackId), { id: trackId, until: Date.now() + 30 * 24 * HOUR }].slice(-500));
+  state.setPref('youtube_refused', [...loadBlocked().filter(b => b.id !== trackId), { id: trackId, until: Date.now() + 30 * 24 * HOUR }].slice(-500));
 }
 
 const NOT_ORIGINAL = /翻唱|伴奏|教学|\b(cover|karaoke|instrumental|reaction|tutorial)\b/i;
@@ -179,13 +180,20 @@ export async function another(song, exclude = new Set()) {
   const near = (t, s) => Boolean(t.duration && song.duration) && Math.abs(t.duration - song.duration) <= s * 1000;
   const byArtist = t => song.artists.some(a => contains(`${t.name} ${t.artists.join(' ')}`, a));
   const score = t => (NOT_ORIGINAL.test(t.name) ? 4 : 0) + (byArtist(t) ? 0 : 2) + (near(t, 15) ? 0 : 1);
-  for (const query of [`${song.title} - ${song.artists[0]}`, `${song.title} ${song.artists[0]} 歌词`]) {
-    const [best] = (await search(query, { limit: FETCH_COUNT }))
-      .filter(t => !exclude.has(t.id) && contains(t.name, song.title) && (byArtist(t) || near(t, 5)))
-      // 长得多的是循环或合集，短得多的是片段
-      .filter(t => !t.duration || !song.duration || (t.duration < song.duration * 2 && t.duration > song.duration / 2))
-      .sort((a, b) => score(a) - score(b));
-    if (best) return best;
+  const usable = t => !exclude.has(t.id) && contains(t.name, song.title) && (byArtist(t) || near(t, 5))
+    // 长得多的是循环或合集，短得多的是片段
+    && (!t.duration || !song.duration || (t.duration < song.duration * 2 && t.duration > song.duration / 2));
+  // 前一种搜法的都试完了才用下一种，每种最多花一次配额。翻唱、伴奏留到最后
+  const base = `${song.title} ${song.artists[0]}`;
+  const spare = [];
+  try {
+    for (const query of [`${song.title} - ${song.artists[0]}`, `${base} 歌词`, `${base} lyrics`, `${base} live`, `${base} 翻唱`]) {
+      const found = (await search(query, { limit: FETCH_COUNT })).filter(usable).sort((a, b) => score(a) - score(b));
+      if (found.length && !NOT_ORIGINAL.test(found[0].name)) return found[0];
+      spare.push(...found);
+    }
+  } catch (e) {
+    if (!spare.length) throw e; // 比如配额用完了
   }
-  return null;
+  return spare.sort((a, b) => score(a) - score(b))[0] ?? null;
 }

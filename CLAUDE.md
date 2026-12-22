@@ -15,3 +15,7 @@
 - 改了 `public/` 里的文件，把 `public/sw.js` 的缓存名加一。
 - 要发布的改动，把 `package.json` 的版本号改大（`npm version X.Y.Z --no-git-tag-version`）。发布由用户在 GitHub 上点 Run workflow。
 - 注释写中文，短，只写为什么。
+
+## 以后的方向
+
+- 下载 exe 就能用，不依赖用户电脑上装的东西。现在只剩 Claude Code：打算让 DJ 也能直接调用 Claude API（Settings 里填 key），没填时再用本机的 Claude Code。

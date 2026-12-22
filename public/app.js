@@ -112,6 +112,7 @@ function appendSys(text) {
   el.textContent = text;
   log.appendChild(el);
   log.scrollTop = log.scrollHeight;
+  return el;
 }
 
 let _notice = null; // 重连时会再收到一遍，同一句只说一次
@@ -447,6 +448,8 @@ function skipUnplayable({ message, fatal }) {
   if (fatal) {
     _down.add(sourceOf(song));
     appendSys(`${SOURCE_LABEL[sourceOf(song)]} 的歌先跳过：${message}`);
+  } else if (_swap) {
+    _swap.line.textContent = `跳过「${_swap.from}」：试了 ${_swap.count + 1} 个视频，都放不了（${message}）`;
   } else {
     appendSys(`跳过「${song.name}」：${message}`);
   }
@@ -461,12 +464,14 @@ function skipUnplayable({ message, fatal }) {
   else setPlayerState('PAUSED');
 }
 
-// YouTube 上同一首歌常有好几个视频，这个不让站外播放就换一个（网友上传的也算），都不行才跳过
-const MAX_SWAPS = 4;
-let _swap = null; // { count, from }：这首已经换过几次，原来叫什么
+// YouTube 上同一首歌常有好几个视频，这个不让站外播放就换一个（网友上传的也算），一直换到能放为止。
+// 封顶只是怕没完没了：试一个大约一两秒
+const MAX_SWAPS = 20;
+let _swap = null; // { count, from, line }：这首已经换过几次，原来叫什么，聊天框里说进度的那一行
 async function trySwap(song) {
-  const { count = 0, from = song.name } = _swap ?? {};
+  const { count, from, line } = _swap ??= { count: 0, from: song.name, line: appendSys('') };
   if (count >= MAX_SWAPS) return false;
+  line.textContent = `「${from}」的视频不能在这里放，正在换第 ${count + 1} 个…`;
   if (_wantsSound) setPlayerState('LOADING');
   const found = await fetch('/api/queue/replace', {
     method: 'POST',
@@ -477,7 +482,7 @@ async function trySwap(song) {
   if (!found) return false;
   renderQueue(found.queue);
   loadQueueIdx(_playlist.findIndex(x => x.id === found.id));
-  _swap = { count: count + 1, from };
+  _swap = { count: count + 1, from, line };
   if (_wantsSound) startEngine();
   else setPlayerState('PAUSED');
   return true;
@@ -531,7 +536,7 @@ function onEngine(type, fn) {
 }
 
 onEngine('playing', () => {
-  if (_swap && !_reported) appendSys(`「${_swap.from}」的视频不能在这里放，换成了「${_source.song.name}」`);
+  if (_swap && !_reported) _swap.line.textContent = `「${_swap.from}」的视频不能在这里放，换成了「${_source.song.name}」`;
   _wantsSound = true;
   setPlayerState('PLAYING');
   reportPlay();

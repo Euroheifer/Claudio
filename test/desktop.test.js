@@ -96,6 +96,14 @@ test('a running Claudio is recognised, any other program is skipped', async t =>
   await assert.rejects(choosePort(tempDir(t), { ports: [other], retry }), /端口/);
 });
 
+test('a port that another program uses at ::1 is skipped, because the window opens localhost', async t => {
+  const other = net.createServer(s => s.end('hi'));
+  other.listen(0, '::1');
+  try { await once(other, 'listening'); } catch { return t.skip('no IPv6 here'); }
+  t.after(() => other.close());
+  await assert.rejects(choosePort(tempDir(t), { ports: [other.address().port], retry }), /端口/);
+});
+
 test('the port that worked last time comes first', async t => {
   const data = tempDir(t);
   const port = await listen(t, claudio({ ok: true, uptime: 9, tts: { engine: 'none' } }));
