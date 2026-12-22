@@ -347,3 +347,6 @@ const shutdown = () => {
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+// 桌面版启动器（desktop/launcher.js）靠它们知道窗口还在不在、怎么收尾
+export { server, clients, shutdown };

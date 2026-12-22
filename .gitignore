@@ -1,4 +1,5 @@
 node_modules/
+dist/
 state.db
 state.db-journal
 state.db-wal

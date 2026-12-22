@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "build:exe": "node desktop/build.js"
   },
   "keywords": [],
   "author": "",
@@ -18,7 +19,12 @@
     "ws": "^8.20.1"
   },
   "devDependencies": {
-    "jsdom": "^31.3.0"
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "pe-library": "^2.0.3",
+    "postject": "^1.0.0-alpha.6",
+    "resedit": "^3.1.1",
+    "undici": "^6.29.2"
   },
   "overrides": {
     "basic-ftp": "^6.2.6"
