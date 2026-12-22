@@ -1,0 +1,190 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import http from 'node:http';
+import { startApp } from './helpers/app.js';
+
+const KEY = 'AIza-very-secret-1234';
+
+const video = (id, title, channel, duration = 'PT3M', extra = {}) => ({
+  id,
+  snippet: { title, channelTitle: channel, liveBroadcastContent: extra.live ?? 'none' },
+  contentDetails: { duration, contentRating: extra.rating ? { ytRating: extra.rating } : {} },
+  status: { embeddable: extra.embeddable ?? true },
+});
+const escape = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const apiError = (status, reason, message, details) => ({
+  status, body: { error: { code: status, message, errors: [{ reason, message }], details } },
+});
+
+// 冒充 Data API：videos 是库里的视频；fail.search / fail.videos 让对应的接口出错
+async function startYouTube(t, { videos = [], sources = ['youtube'] } = {}) {
+  const yt = { videos, fail: {}, calls: [] };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const method = url.pathname.slice(1);
+    yt.calls.push({ method, params: Object.fromEntries(url.searchParams) });
+    const fail = yt.fail[method];
+    if (fail === 'hang') return;
+    if (fail === 'drop') return req.socket.destroy();
+    res.statusCode = fail?.status ?? 200;
+    if (fail) return res.end(typeof fail.body === 'string' ? fail.body : JSON.stringify(fail.body));
+    res.end(JSON.stringify({
+      items: method === 'search'
+        ? yt.videos.map(({ id, snippet: s }) => ({
+          id: { kind: 'youtube#video', videoId: id },
+          snippet: { ...s, title: escape(s.title), channelTitle: escape(s.channelTitle) },
+        }))
+        // 顺序故意和请求的不一样
+        : yt.videos.filter(v => url.searchParams.get('id').split(',').includes(v.id)).reverse(),
+    }));
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+
+  process.env.YOUTUBE_API_BASE = `http://127.0.0.1:${server.address().port}`;
+  process.env.YOUTUBE_TIMEOUT_MS = '300';
+  const app = await startApp(t);
+  let log = '';
+  for (const s of [app.proc.stdout, app.proc.stderr]) s.on('data', d => { log += d; });
+  const put = await fetch(`${app.base}/api/settings`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ youtubeApiKey: KEY, sources }),
+  });
+  yt.ready = (await put.json()).ready;
+  yt.app = app;
+  yt.log = () => log;
+  yt.find = q => app.post('/api/chat', { message: `搜歌 ${q}` });
+  yt.count = method => yt.calls.filter(c => c.method === method).length;
+  return yt;
+}
+
+test('youtube: is ready once a key is saved, and turns videos into tracks', async t => {
+  const yt = await startYouTube(t, { videos: [
+    video('aaa', `Rock & Roll "Ain't" &amp;`, 'Led Zeppelin - Topic', 'PT1H2M3S'),
+    video('bbb', 'Short one', 'Someone', 'PT45S'),
+  ] });
+  assert.deepEqual(yt.ready, ['youtube']);
+  const { hits } = await yt.find('rock');
+  assert.deepEqual(hits, [
+    { source: 'youtube', id: 'youtube:aaa', name: `Rock & Roll "Ain't" &amp;`, artists: ['Led Zeppelin'], album: null, duration: 3723000 },
+    { source: 'youtube', id: 'youtube:bbb', name: 'Short one', artists: ['Someone'], album: null, duration: 45000 },
+  ]);
+  const { params } = yt.calls[0];
+  assert.deepEqual(
+    [params.q, params.type, params.videoCategoryId, params.videoEmbeddable, params.part],
+    ['rock', 'video', '10', 'true', 'snippet'],
+  );
+});
+
+test('youtube: leaves out what the embedded player cannot play as a song', async t => {
+  const yt = await startYouTube(t, { videos: [
+    video('noembed', 'a', 'c', 'PT3M', { embeddable: false }),
+    video('live', 'b', 'c', 'P0D', { live: 'live' }),
+    video('zero', 'd', 'c', 'P0D'),
+    video('adult', 'e', 'c', 'PT3M', { rating: 'ytAgeRestricted' }),
+    video('ok', 'f', 'c'),
+  ] });
+  assert.deepEqual((await yt.find('x')).hits.map(h => h.id), ['youtube:ok']);
+});
+
+test('youtube: exact official audio goes first and hour-long loops last', async t => {
+  const yt = await startYouTube(t, { videos: [
+    video('loop', 'Yellow 1 hour loop', 'Loops', 'PT1H'),
+    video('mv', 'Coldplay - Yellow (Official Video)', 'Coldplay'),
+    video('other', 'Yellow', 'Cover Band - Topic'),
+    video('audio', 'Yellow', 'Coldplay - Topic'),
+  ] });
+  const ids = async q => (await yt.find(q)).hits.map(h => h.id.slice(8));
+  assert.deepEqual(await ids('Yellow - Coldplay'), ['audio', 'mv', 'other', 'loop']);
+  assert.deepEqual(await ids('Yellow'), ['mv', 'other', 'audio', 'loop']);
+  assert.deepEqual(await ids('Yellow 1 hour'), ['loop', 'mv', 'other', 'audio']);
+});
+
+test('youtube: the same search again costs no request until the cache expires', async t => {
+  const yt = await startYouTube(t, { videos: [video('aaa', 'Yellow', 'Coldplay')] });
+  yt.app.setNow('2026-01-01T00:00:00Z');
+  const first = await yt.find('Yellow  Coldplay');
+  assert.deepEqual((await yt.find('yellow coldplay')).hits, first.hits);
+  assert.equal(yt.calls.length, 2); // search + videos 各一次
+  yt.app.setNow('2026-01-09T00:00:00Z');
+  await yt.find('yellow coldplay');
+  assert.equal(yt.count('search'), 2);
+});
+
+test('youtube: "nothing found" is remembered for a day only', async t => {
+  const yt = await startYouTube(t);
+  yt.app.setNow('2026-01-01T00:00:00Z');
+  await yt.find('new song');
+  await yt.find('new song');
+  assert.equal(yt.calls.length, 1);
+  yt.videos = [video('aaa', 'New Song', 'A')];
+  yt.app.setNow('2026-01-02T01:00:00Z');
+  assert.equal((await yt.find('new song')).hits.length, 1);
+});
+
+test('youtube: the cache holds 200 searches and drops the oldest, even for numeric titles', async t => {
+  const yt = await startYouTube(t);
+  const queries = Array.from({ length: 201 }, (_, i) => String(3000 - i));
+  await yt.app.post('/api/queue/resolve', { queries });
+  await yt.find('2800'); // 最新的还在
+  await yt.find('2999'); // 第二旧的也在
+  assert.equal(yt.count('search'), 201);
+  await yt.find('3000'); // 最旧的被挤掉了
+  assert.equal(yt.count('search'), 202);
+});
+
+test('youtube: when only the details fail, songs still come back, without a duration', async t => {
+  const yt = await startYouTube(t, { videos: [video('aaa', "Don't Panic", 'Coldplay - Topic')] });
+  yt.app.setNow('2026-01-01T00:00:00Z');
+  yt.fail.videos = { status: 500, body: 'oops' };
+  const r = await yt.find('panic');
+  assert.equal(r.error, undefined);
+  assert.deepEqual(r.hits, [
+    { source: 'youtube', id: 'youtube:aaa', name: "Don't Panic", artists: ['Coldplay'], album: null, duration: null },
+  ]);
+  await yt.find('panic');
+  assert.equal(yt.count('search'), 1);
+  yt.fail = {};
+  yt.app.setNow('2026-01-01T02:00:00Z');
+  assert.equal((await yt.find('panic')).hits[0].duration, 180000);
+});
+
+test('youtube: each failure is explained, is not cached, and never shows the key', async t => {
+  const yt = await startYouTube(t, { videos: [video('aaa', 'Yellow', 'Coldplay')] });
+  const cases = [
+    [apiError(400, 'badRequest', `API key not valid. ${KEY}`, [{ reason: 'API_KEY_INVALID' }]), /key 不对/],
+    [apiError(403, 'quotaExceeded', 'The request cannot be completed'), /用完了.*太平洋时间午夜/],
+    [apiError(429, 'rateLimitExceeded', "Quota exceeded for quota metric 'Search Queries' and limit 'Search Queries per day'"), /用完了.*太平洋时间午夜/],
+    [apiError(429, 'rateLimitExceeded', 'Too many requests'), /太频繁/],
+    [apiError(403, 'accessNotConfigured', `not been used ${KEY}`, [{ reason: 'SERVICE_DISABLED' }]), /还没启用 YouTube Data API v3/],
+    [apiError(403, 'forbidden', 'blocked', [{ reason: 'API_KEY_SERVICE_BLOCKED' }]), /使用限制/],
+    [{ status: 503, body: `<html>${KEY}` }, /错误 503/],
+    [{ status: 200, body: '<html>login</html>' }, /连不上/],
+    ['drop', /连不上/],
+    ['hang', /超时/],
+  ];
+  for (const [fail, expected] of cases) {
+    yt.fail.search = fail;
+    const r = await yt.find('yellow');
+    assert.match(r.error, expected);
+    assert.doesNotMatch(JSON.stringify(r), /very-secret/);
+  }
+  yt.fail = {};
+  assert.equal((await yt.find('yellow')).hits.length, 1);
+  assert.doesNotMatch(yt.log(), /very-secret/);
+});
+
+test('youtube: picks up what NetEase does not have', async t => {
+  const yt = await startYouTube(t, { videos: [video('aaa', 'Rare', 'A')], sources: ['ncm', 'youtube'] });
+  const { items } = await yt.app.post('/api/queue/resolve', { queries: ['common', 'nohit rare'] });
+  assert.deepEqual(items.map(i => [i.source, i.status]), [['ncm', 'matched'], ['youtube', 'matched']]);
+  assert.equal(yt.count('search'), 1); // 网易云有的不去花配额
+});
+
+test('youtube: can be asked for by name', async t => {
+  const yt = await startYouTube(t, { videos: [video('aaa', 'Yellow', 'Coldplay')], sources: ['ncm', 'youtube'] });
+  const r = await yt.app.post('/api/chat', { message: '来一首 youtube: Yellow' });
+  assert.deepEqual([r.query, r.autoplay, r.hits[0].id], ['Yellow', true, 'youtube:aaa']);
+  assert.equal(yt.calls[0].params.q, 'Yellow');
+});
