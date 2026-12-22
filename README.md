@@ -10,7 +10,7 @@
 
 ## Windows：双击就能用
 
-拿到 `Claudio.exe` 后双击，不用装 Node。窗口用系统自带的 Edge 打开，关掉窗口程序就退出。
+从 [Releases](https://github.com/Euroheifer/Claudio/releases/latest) 下载 `Claudio.exe`，双击，不用装 Node。窗口用系统自带的 Edge 打开，关掉窗口程序就退出。
 
 1. 先装好 [Claude Code](https://claude.com/claude-code)，在终端里运行一次 `claude` 完成登录（DJ 靠它说话、选歌）
 2. exe 没有代码签名，第一次打开 Windows 可能会拦：点「更多信息」→「仍要运行」
@@ -24,6 +24,8 @@
 npm install
 npm run build:exe
 ```
+
+发布新版本：GitHub 上 Actions → Windows exe → Run workflow，填一个新版本号。它会跑测试、打包、在 Windows 上试跑，都通过才发布到 Releases。
 
 ## 音乐来源
 
