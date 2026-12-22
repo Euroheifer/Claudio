@@ -371,17 +371,37 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bord
 #ncm-qr-status { text-align: center; font-size: 14px; }
 a { color: #ffb3df; }
 
-/* ---------- 桌面：一屏装下，队列和聊天各自滚动 ---------- */
-@media (min-width: 921px) and (min-height: 700px) {
-  .player-grid { height: calc(100dvh - var(--nav-h) - var(--gap) - 28px); }
+/* ---------- 桌面：一屏装下，队列和聊天各自滚动，时钟一直在 ---------- */
+@media (min-width: 921px) and (min-height: 520px) {
+  .player-grid {
+    height: calc(100dvh - var(--nav-h) - var(--gap) - 28px);
+    grid-template-rows: minmax(0, 1fr); /* 不写的话，歌一多这一行就会撑破上面的高度 */
+  }
+  .player-col { min-height: 0; }
   .queue-card { flex: 1; min-height: 0; }
   .queue { flex: 1; min-height: 0; overflow-y: auto; }
   .chat { min-height: 0; }
   .chat__log { max-height: none; min-height: 0; }
 }
+/* 矮窗口：时钟和播放器收紧，把地方让给队列 */
+@media (min-width: 921px) and (max-height: 759px) {
+  :root { --gap: 14px; --nav-h: 60px; }
+  main { padding-bottom: 14px; }
+  .player-grid { height: calc(100dvh - var(--nav-h) - var(--gap) - 14px); }
+  .hero { padding: 4px 8px 2px; }
+  .clock-time { font-size: 72px; }
+  .clock-day { margin-top: 6px; font-size: 18px; }
+  .onair { font-size: 13px; padding: 5px 9px 4px; }
+  .card { padding: 14px 18px; }
+  .card__label { margin-bottom: 8px; }
+  .player { grid-template-columns: 96px minmax(0, 1fr); padding: 14px 20px; row-gap: 6px; }
+  .sun { width: 96px; height: 96px; }
+  .player__title { font-size: 21px; }
+  .queue li { padding-block: 8px; }
+}
 
 /* 画面左、信息右；再窄就上下叠 */
-@media (min-width: 1360px) {
+@media (min-width: 1200px) {
   .has-video:not(.is-docked) .player {
     grid-template-columns: 356px minmax(0, 1fr); row-gap: 8px;
     grid-template-areas: 'screen meta' 'screen progress' 'screen transport';
@@ -394,13 +414,12 @@ a { color: #ffb3df; }
 @media (min-width: 921px) {
   .is-docked .view.active .player { right: auto; left: max(20px, calc((100vw - 1320px) / 2)); }
 }
-/* 矮窗口整页滚动：聊天跟着走，输入框一直在手边 */
-@media (min-width: 921px) and (max-height: 699px) {
+/* 上下叠的画面太占地方，特别矮的窗口也一样，一屏装不下就整页滚动。聊天跟着走，输入框一直在手边 */
+@media (min-width: 921px) and (max-height: 519px) {
   .chat { align-self: start; position: sticky; top: calc(var(--nav-h) + var(--gap)); }
   .chat__log { max-height: calc(100dvh - var(--nav-h) - 180px); }
 }
-/* 上下叠的画面占地方，中等高度也一屏装不下，同样改成整页滚动 */
-@media (min-width: 921px) and (max-width: 1359px) and (min-height: 700px) and (max-height: 859px) {
+@media (min-width: 921px) and (max-width: 1199px) and (max-height: 859px) {
   .has-video .player-grid { height: auto; }
   .has-video .queue { overflow: visible; }
   .has-video .chat { align-self: start; position: sticky; top: calc(var(--nav-h) + var(--gap)); }

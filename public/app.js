@@ -412,6 +412,18 @@ function markCurrentInQueue() {
     li.setAttribute('aria-current', Boolean(isCurrent));
     idxEl.textContent = isCurrent ? '▶' : num;
   });
+  showCurrentInQueue();
+}
+
+// 队列在自己的框里滚动时，让正在放的这首露出来。只动列表，不动整个页面
+function showCurrentInQueue() {
+  const ol = $('#queue');
+  const li = ol.querySelector('.current');
+  if (!li) return;
+  const box = ol.getBoundingClientRect(), row = li.getBoundingClientRect();
+  if (row.top < box.top || row.bottom > box.bottom) {
+    ol.scrollTop += row.top - box.top - (box.height - row.height) / 2;
+  }
 }
 
 // 从 idx 往 _step 方向找下一首，略过整个放不了的来源；没有就 -1
