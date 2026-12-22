@@ -1,5 +1,5 @@
-const VERSION = 'claudio-shell-v11';
-const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.json', '/icon.svg', '/bg.webp',
+const VERSION = 'claudio-shell-v12';
+const SHELL = ['/', '/index.html', '/app.js', '/engines.js', '/style.css', '/manifest.json', '/icon.svg', '/bg.webp',
   '/fonts/chakra-petch-latin-500-normal.woff2', '/fonts/chakra-petch-latin-600-normal.woff2',
   '/fonts/mr-dafoe-latin-400-normal.woff2'];
 
@@ -17,15 +17,16 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  // Network-first for API & WS upgrades; shell-cache for static assets.
-  if (url.pathname.startsWith('/api/') || url.pathname === '/stream') return;
+  // 只管自己的静态文件。YouTube / Spotify 的脚本要每次拿最新的，API 和语音不缓存
+  if (url.origin !== location.origin) return;
+  if (/^\/(api|tts)\//.test(url.pathname) || url.pathname === '/stream') return;
   if (e.request.method !== 'GET') return;
 
   e.respondWith(
     caches.match(e.request).then(hit => {
       if (hit) return hit;
       return fetch(e.request).then(res => {
-        if (res.ok && new URL(e.request.url).origin === location.origin) {
+        if (res.ok) {
           const copy = res.clone();
           caches.open(VERSION).then(c => c.put(e.request, copy));
         }

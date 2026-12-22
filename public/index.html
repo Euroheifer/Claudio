@@ -36,53 +36,58 @@
             </div>
           </div>
 
-          <div class="player glass is-idle">
-            <!-- 落日唱片：播放时条纹像均衡器一样跳 -->
-            <svg class="sun" viewBox="0 0 120 120" aria-hidden="true">
-              <defs>
-                <linearGradient id="sun-fill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" stop-color="#ffd08f" />
-                  <stop offset=".28" stop-color="#ff9478" />
-                  <stop offset=".58" stop-color="#ff4b9c" />
-                  <stop offset="1" stop-color="#a02be6" />
-                </linearGradient>
-                <mask id="sun-slats">
-                  <rect width="120" height="120" fill="#fff" />
-                  <g fill="#000">
-                    <rect y="50" width="120" height="3" />
-                    <rect y="61" width="120" height="4" />
-                    <rect y="73" width="120" height="5" />
-                    <rect y="86" width="120" height="6" />
-                    <rect y="100" width="120" height="7" />
-                  </g>
-                </mask>
-              </defs>
-              <circle cx="60" cy="60" r="56" fill="url(#sun-fill)" mask="url(#sun-slats)" />
-            </svg>
+          <div class="player-slot">
+            <div class="player glass is-idle">
+              <!-- 落日唱片：播放时条纹像均衡器一样跳 -->
+              <svg class="sun" viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                  <linearGradient id="sun-fill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#ffd08f" />
+                    <stop offset=".28" stop-color="#ff9478" />
+                    <stop offset=".58" stop-color="#ff4b9c" />
+                    <stop offset="1" stop-color="#a02be6" />
+                  </linearGradient>
+                  <mask id="sun-slats">
+                    <rect width="120" height="120" fill="#fff" />
+                    <g fill="#000">
+                      <rect y="50" width="120" height="3" />
+                      <rect y="61" width="120" height="4" />
+                      <rect y="73" width="120" height="5" />
+                      <rect y="86" width="120" height="6" />
+                      <rect y="100" width="120" height="7" />
+                    </g>
+                  </mask>
+                </defs>
+                <circle cx="60" cy="60" r="56" fill="url(#sun-fill)" mask="url(#sun-slats)" />
+              </svg>
 
-            <div class="player__meta">
-              <div class="player__title" id="now-title">—</div>
-              <div class="player__sub" id="now-sub"><span id="player-state">IDLE</span></div>
-            </div>
+              <!-- 放 YouTube 时代替落日。画面上不能盖任何东西 -->
+              <div class="screen" id="screen"></div>
 
-            <div class="player__progress">
-              <span id="cur-time">0:00</span>
-              <div class="bar" id="progress-bar"><div class="bar__track"><div class="bar__fill" id="progress-fill"></div></div></div>
-              <span id="dur-time">0:00</span>
-            </div>
+              <div class="player__meta">
+                <div class="player__title" id="now-title">—</div>
+                <div class="player__sub" id="now-sub"><span id="player-state">IDLE</span><a id="now-link" target="_blank" rel="noopener" hidden></a></div>
+              </div>
 
-            <div class="player__transport">
-              <button id="btn-prev" title="上一首" aria-label="上一首"><svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM19 5v14L9.6 12z" /></svg></button>
-              <button id="btn-play" title="播放/暂停" aria-label="播放">
-                <svg class="ico-play" viewBox="0 0 24 24"><path d="M7.5 4.6v14.8L19.6 12z" /></svg>
-                <svg class="ico-pause" viewBox="0 0 24 24"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" /></svg>
-              </button>
-              <button id="btn-next" title="下一首" aria-label="下一首"><svg viewBox="0 0 24 24"><path d="M15.6 5H18v14h-2.4zM5 5l9.4 7L5 19z" /></svg></button>
-              <button id="btn-stop" title="停止" aria-label="停止"><svg viewBox="0 0 24 24"><path d="M6.5 6.5h11v11h-11z" /></svg></button>
-              <label class="player__vol">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.2v5.6h3.6L12.4 19V5L7.6 9.2zM15 8.2a5 5 0 0 1 0 7.6l1.2 1.3a6.8 6.8 0 0 0 0-10.2z" /></svg>
-                <input type="range" id="vol" min="0" max="100" value="80" aria-label="音量" />
-              </label>
+              <div class="player__progress">
+                <span id="cur-time">0:00</span>
+                <div class="bar" id="progress-bar" role="slider" tabindex="0" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="bar__track"><div class="bar__fill" id="progress-fill"></div></div></div>
+                <span id="dur-time">0:00</span>
+              </div>
+
+              <div class="player__transport">
+                <button id="btn-prev" title="上一首" aria-label="上一首"><svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM19 5v14L9.6 12z" /></svg></button>
+                <button id="btn-play" title="播放/暂停" aria-label="播放">
+                  <svg class="ico-play" viewBox="0 0 24 24"><path d="M7.5 4.6v14.8L19.6 12z" /></svg>
+                  <svg class="ico-pause" viewBox="0 0 24 24"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" /></svg>
+                </button>
+                <button id="btn-next" title="下一首" aria-label="下一首"><svg viewBox="0 0 24 24"><path d="M15.6 5H18v14h-2.4zM5 5l9.4 7L5 19z" /></svg></button>
+                <button id="btn-stop" title="停止" aria-label="停止"><svg viewBox="0 0 24 24"><path d="M6.5 6.5h11v11h-11z" /></svg></button>
+                <label class="player__vol">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.2v5.6h3.6L12.4 19V5L7.6 9.2zM15 8.2a5 5 0 0 1 0 7.6l1.2 1.3a6.8 6.8 0 0 0 0-10.2z" /></svg>
+                  <input type="range" id="vol" min="0" max="100" value="80" aria-label="音量" />
+                </label>
+              </div>
             </div>
           </div>
 
@@ -126,6 +131,85 @@
     <!-- Settings -->
     <section class="view" data-view="settings">
       <div class="card glass">
+        <div class="card__label">音乐来源</div>
+        <p class="muted">找歌时从上往下查，第一个找到的来源算数。</p>
+        <ol class="sources" id="sources">
+            <li data-source="ncm">
+              <div class="source">
+                <label class="switch"><input type="checkbox" role="switch" checked /><span>网易云</span></label>
+                <span class="source__state muted">查询中…</span>
+                <button type="button" class="move" data-move="-1" title="上移" aria-label="网易云 上移" disabled><svg viewBox="0 0 24 24"><path d="M12 8 19 15l-1.6 1.6-5.4-5.4-5.4 5.4L5 15z" /></svg></button>
+                <button type="button" class="move" data-move="1" title="下移" aria-label="网易云 下移" disabled><svg viewBox="0 0 24 24"><path d="M12 16 5 9l1.6-1.6 5.4 5.4 5.4-5.4L19 9z" /></svg></button>
+              </div>
+            </li>
+            <li data-source="youtube">
+              <div class="source">
+                <label class="switch"><input type="checkbox" role="switch" checked /><span>YouTube</span></label>
+                <span class="source__state muted">查询中…</span>
+                <button type="button" class="move" data-move="-1" title="上移" aria-label="YouTube 上移" disabled><svg viewBox="0 0 24 24"><path d="M12 8 19 15l-1.6 1.6-5.4-5.4-5.4 5.4L5 15z" /></svg></button>
+                <button type="button" class="move" data-move="1" title="下移" aria-label="YouTube 下移" disabled><svg viewBox="0 0 24 24"><path d="M12 16 5 9l1.6-1.6 5.4 5.4 5.4-5.4L19 9z" /></svg></button>
+              </div>
+            </li>
+            <li data-source="spotify">
+              <div class="source">
+                <label class="switch"><input type="checkbox" role="switch" checked /><span>Spotify</span></label>
+                <span class="source__state muted">查询中…</span>
+                <button type="button" class="move" data-move="-1" title="上移" aria-label="Spotify 上移" disabled><svg viewBox="0 0 24 24"><path d="M12 8 19 15l-1.6 1.6-5.4-5.4-5.4 5.4L5 15z" /></svg></button>
+                <button type="button" class="move" data-move="1" title="下移" aria-label="Spotify 下移" disabled><svg viewBox="0 0 24 24"><path d="M12 16 5 9l1.6-1.6 5.4 5.4 5.4-5.4L19 9z" /></svg></button>
+              </div>
+            </li>
+        </ol>
+        <p class="form-msg" id="sources-msg" role="status"></p>
+
+        <form class="settings-form" autocomplete="off">
+          <h3>YouTube</h3>
+          <label for="set-youtube-key">API key</label>
+          <div class="field">
+            <input id="set-youtube-key" name="youtubeApiKey" data-setting type="password" autocomplete="new-password" spellcheck="false" />
+            <button type="submit">保存</button>
+            <button type="button" class="ghost" data-clear="youtubeApiKey" hidden>清除</button>
+          </div>
+          <p class="form-msg" role="status"></p>
+          <details>
+            <summary>怎么拿到 API key</summary>
+            <ol>
+              <li>打开 <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud 控制台</a>，建一个项目，启用 YouTube Data API v3。</li>
+              <li>在 <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">凭据</a> 页创建一个 API 密钥，粘贴到上面。</li>
+            </ol>
+            <p class="muted">免费，默认每天大约能搜 100 首新歌。</p>
+          </details>
+        </form>
+
+        <form class="settings-form" autocomplete="off">
+          <h3>Spotify</h3>
+          <label for="set-spotify-id">Client ID</label>
+          <div class="field">
+            <input id="set-spotify-id" name="spotifyClientId" data-setting type="text" spellcheck="false" />
+            <button type="submit">保存</button>
+          </div>
+          <p class="form-msg" role="status"></p>
+          <label for="spotify-redirect">Redirect URI</label>
+          <div class="field">
+            <input id="spotify-redirect" type="text" readonly />
+            <button type="button" class="ghost" id="spotify-copy">复制</button>
+          </div>
+          <div class="row">
+            <a class="btn" id="spotify-connect" href="/api/spotify/login" target="_blank" rel="noopener" hidden>连接 Spotify</a>
+            <button type="button" class="ghost" id="spotify-logout" hidden>断开 Spotify</button>
+          </div>
+          <p class="form-msg" id="spotify-msg" role="status"></p>
+          <details>
+            <summary>怎么拿到 Client ID（需要 Spotify Premium）</summary>
+            <ol>
+              <li>用你的 Premium 账号打开 <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify 开发者后台</a>，点 Create app。</li>
+              <li>把上面的 Redirect URI 原样填进去，勾选 Web API 和 Web Playback SDK。</li>
+              <li>把应用的 Client ID 粘贴到上面保存，再点「连接 Spotify」。</li>
+            </ol>
+            <p class="muted">一次登录大约管 6 个月，过期了再连接一次就行。</p>
+          </details>
+        </form>
+      </div>
+      <div class="card glass">
         <div class="card__label">网易云账号</div>
         <div id="ncm-login">
           <p class="muted" id="ncm-state">查询中…</p>
@@ -138,6 +222,23 @@
             <button id="ncm-logout-btn" type="button" hidden>退出</button>
           </div>
         </div>
+      </div>
+      <div class="card glass">
+        <div class="card__label">DJ</div>
+        <p class="muted">都可以不填。想让 DJ 开口说话，填上 Fish Audio 的 key。</p>
+        <form class="settings-form" autocomplete="off">
+          <label for="set-claude">claude 程序的位置</label>
+          <input id="set-claude" name="claudeBin" data-setting type="text" spellcheck="false" placeholder="自动查找" />
+          <label for="set-fish-key">Fish Audio API key</label>
+          <div class="field">
+            <input id="set-fish-key" name="fishApiKey" data-setting type="password" autocomplete="new-password" spellcheck="false" />
+            <button type="button" class="ghost" data-clear="fishApiKey" hidden>清除</button>
+          </div>
+          <label for="set-fish-voice">Fish Audio 音色 ID</label>
+          <input id="set-fish-voice" name="fishVoiceId" data-setting type="text" spellcheck="false" />
+          <div class="row"><button type="submit">保存</button></div>
+          <p class="form-msg" role="status"></p>
+        </form>
       </div>
       <div class="card glass">
         <div class="card__label">连接</div>
@@ -154,6 +255,7 @@
     </section>
   </main>
 
+  <script type="module" src="/engines.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>
