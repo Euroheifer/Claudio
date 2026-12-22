@@ -6,6 +6,7 @@
 
 - **聊着天选歌**：DJ 是 Claude，边想边写，说完歌就排好了
 - **三个来源混着放**：网易云、YouTube、Spotify 在同一个队列里连着播
+- **跟着唱**：网易云和 Spotify 的歌有歌词就显示，唱到哪句亮哪句，点一句就跳过去
 - **越用越懂你**：它会读你写的口味文件，也记得最近放过什么
 - **有自己的节奏**：每天早上排好当天的方向，整点看看要不要换换氛围
 
@@ -160,6 +161,7 @@ src/
   context.js           拼给 DJ 的提示词
   scheduler.js         定时节目
   sources/             网易云、YouTube、Spotify，以及按顺序找歌
+  lyrics.js            歌词：读网易云的，Spotify 的歌也去那里找
   config.js            设置
   state.js             SQLite：对话、播放记录、每日安排
   guard.js             挡掉来自别的网站的请求
@@ -181,6 +183,7 @@ test/                  测试
 | POST | `/api/chat` | 跟 DJ 说话 `{message}` |
 | GET | `/api/now`、`/api/next` | 正在放的歌、队列 |
 | POST | `/api/plays` | 播放器上报开始放的歌 `{id, name, artists, source}` |
+| GET | `/api/lyrics` | 歌词 `?source=ncm&id=…`；Spotify 的歌还要带 `name`、`artist`、`duration`（毫秒） |
 | POST | `/api/queue/resolve` | 直接指定歌单 `{queries: ["歌名 - 艺人"]}` |
 | GET | `/api/taste`、`/api/plan/today` | 口味文件、今天的安排 |
 | GET、PUT | `/api/settings` | 设置。只能在本机改，密钥不会回传 |

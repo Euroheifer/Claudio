@@ -15,6 +15,7 @@ import { readUserCorpus } from './src/context.js';
 import * as scheduler from './src/scheduler.js';
 import * as config from './src/config.js';
 import { allowed, isLocal } from './src/guard.js';
+import { lyricsFor } from './src/lyrics.js';
 import * as sources from './src/sources/index.js';
 import * as ncm from './src/sources/ncm.js';
 import { localDay } from './src/time.js';
@@ -253,9 +254,16 @@ app.get('/api/ncm/stream/:id', async (req, res) => {
   });
 });
 
-app.get('/api/ncm/lyric/:id', async (req, res) => {
-  try { res.json(await ncm.lyric(req.params.id)); }
-  catch (e) { res.status(500).json({ error: e.message }); }
+// 正在放的歌的歌词：{ synced, lines }，没有就是空的 lines
+app.get('/api/lyrics', async (req, res) => {
+  const { source, id, name = '', artist = [], duration } = req.query;
+  if (!['ncm', 'spotify'].includes(source) || !id) return res.status(400).json({ error: 'source (ncm / spotify) and id required' });
+  try {
+    res.json(await lyricsFor({ source, id: String(id), name: String(name), artists: [artist].flat().map(String), duration: Number(duration) || 0 }));
+  } catch (e) {
+    console.error(`[lyrics] ${id}: ${e.message}`);
+    res.status(502).json({ error: e.message });
+  }
 });
 
 // 手动解析 + 广播队列（既是调试入口，也允许外部直接喂 queue）

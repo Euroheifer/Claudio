@@ -9,6 +9,7 @@ Claudio 的 Windows 版：双击就能用，不用装 Node。
 
 ## 有什么
 - 音乐来源：网易云、YouTube（自己的 API key）、Spotify（需要 Premium 和自己的 Client ID），可以排优先级，在同一个队列里连着放
+- 歌词：网易云和 Spotify 的歌有歌词就显示，跟着唱到的那句走，点一句就跳过去；YouTube 放画面
 - synthwave / 磨砂玻璃界面
 - DJ 用文字聊天，边想边写
 - 自动更新：有新版本时在后台装好，下次打开就能用（从 0.2.0 开始）；Settings 最下面也可以手动检查

@@ -95,10 +95,14 @@
 
           <div class="card glass queue-card">
             <div class="card__label">
-              <span>Queue</span>
+              <div class="panels">
+                <button type="button" id="show-queue" aria-pressed="true" disabled>Queue</button>
+                <button type="button" id="show-lyrics" aria-pressed="false" hidden>歌词</button>
+              </div>
               <span class="card__count" id="queue-count">0 TRACKS</span>
             </div>
             <ol id="queue" class="queue"></ol>
+            <div id="lyrics" class="lyrics" hidden></div>
           </div>
         </div>
 
