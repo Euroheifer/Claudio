@@ -232,6 +232,7 @@ function parseDjResponse(text) {
         ...obj,
         say: typeof obj.say === 'string' ? obj.say : text,
         play: Array.isArray(obj.play) ? obj.play : [],
+        add: obj.add === true,
         reason: typeof obj.reason === 'string' ? obj.reason : '',
       };
     } catch {}

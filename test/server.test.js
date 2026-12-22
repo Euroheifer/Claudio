@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { partialSay } from '../src/claude.js';
 import WebSocket from 'ws';
@@ -90,6 +92,21 @@ test('searching adds to the end of the queue, each song once', async t => {
   assert.deepEqual((await app.get('/api/next')).map(s => s.name), ['A', 'X']);
 });
 
+test('one song can be added to and removed from the queue', async t => {
+  const app = await startApp(t);
+  const names = async () => (await app.get('/api/next')).map(s => s.name ?? s.query);
+  await app.post('/api/queue/resolve', { queries: ['A', 'nohit'] });
+  assert.equal((await app.post('/api/queue/add', { query: 'B' })).song.name, 'B');
+  assert.match((await app.post('/api/queue/add', { query: 'B' })).error, /已经在播放列表/);
+  assert.match((await app.post('/api/queue/add', { query: 'nohit 2' })).error, /没找到「nohit 2」/);
+  for (const query of [' ', 5, undefined]) assert.match((await app.post('/api/queue/add', { query })).error, /query required/);
+  assert.deepEqual(await names(), ['A', 'nohit', 'B']);
+  await app.post('/api/queue/remove', { id: 'nohit' });
+  await app.post('/api/queue/remove', { id: (await app.get('/api/next'))[0].id });
+  assert.deepEqual(await names(), ['B']);
+  assert.match((await app.post('/api/queue/remove', {})).error, /not in the queue/);
+});
+
 test('SIGTERM stops the server while a player is connected', async t => {
   const app = await startApp(t);
   const ws = new WebSocket(app.wsUrl);
@@ -102,12 +119,12 @@ test('SIGTERM stops the server while a player is connected', async t => {
 
 test('a failed NetEase call reports the reason', async t => {
   const app = await startApp(t);
-  assert.equal((await app.get('/api/ncm/search?q=offline')).error, 'getaddrinfo ENOTFOUND music.163.com');
+  assert.equal((await app.post('/api/chat', { message: '搜歌 offline' })).error, '网易云: getaddrinfo ENOTFOUND music.163.com');
 });
 
 test('a NetEase refusal without a message reports its code', async t => {
   const app = await startApp(t);
-  assert.equal((await app.get('/api/ncm/search?q=refused')).error, '网易云返回错误 -460');
+  assert.equal((await app.post('/api/chat', { message: '搜歌 refused' })).error, '网易云: 网易云返回错误 -460');
 });
 
 test('claude is asked for a DJ only, without its tools, plugins and coding prompt', async t => {
@@ -160,4 +177,72 @@ test('health tells which version is running, and how many windows are open', asy
 test('only the exe can update itself, so from source there is nothing to check', async t => {
   const app = await startApp(t);
   assert.deepEqual(await app.get('/api/update'), { phase: 'unsupported' });
+});
+
+const queued = async app => (await app.get('/api/next')).map(s => s.name);
+
+test('a song added while the DJ list is still being looked up is kept, at the end', async t => {
+  const app = await startApp(t);
+  app.djReplies({ play: ['slow', 'B'] });
+  await app.post('/api/chat', { message: '放点歌' });
+  assert.equal((await app.post('/api/queue/add', { query: 'Mine' })).song.name, 'Mine');
+  assert.deepEqual(await queued(app), ['slow', 'B', 'Mine']);
+});
+
+test('of two DJ lists being looked up at once, the later one wins', async t => {
+  const app = await startApp(t);
+  app.djReplies({ play: ['slow old'] });
+  await app.post('/api/chat', { message: '一' });
+  app.djReplies({ play: ['new'] });
+  await app.post('/api/chat', { message: '二' });
+  await new Promise(r => setTimeout(r, 700));
+  assert.deepEqual(await queued(app), ['new']);
+});
+
+test('the same song picked twice is in the list once; songs not found all stay', async t => {
+  const app = await startApp(t);
+  const { items } = await app.post('/api/queue/resolve', { queries: ['A', 'nohit 1', 'A', 'nohit 2', 'B'] });
+  assert.deepEqual(items.map(s => s.query), ['A', 'nohit 1', 'nohit 2', 'B']);
+});
+
+test('commands do not push the conversation out of the DJ memory', async t => {
+  const app = await startApp(t);
+  await app.post('/api/chat', { message: '我叫小明' });
+  for (let i = 0; i < 12; i++) await app.post('/api/chat', { message: '下一首' });
+  await app.post('/api/chat', { message: '我叫什么' });
+  assert.match(app.lastSystemPrompt(), /用户: 我叫小明/);
+  assert.doesNotMatch(app.lastSystemPrompt(), /下一首/);
+});
+
+test('broken data on the WebSocket only closes that connection', async t => {
+  const app = await startApp(t);
+  const ws = new WebSocket(app.wsUrl);
+  await once(ws, 'open');
+  ws._socket.write(Buffer.from([0xff, 0xff, 0xff, 0xff]));
+  await once(ws, 'close');
+  assert.equal((await app.get('/api/health')).ok, true);
+  assert.equal(app.proc.exitCode, null);
+});
+
+test('a song asked for while the DJ list is being looked up stays in the list, in front', async t => {
+  const app = await startApp(t);
+  app.djReplies({ play: ['slow', 'B'] });
+  await app.post('/api/chat', { message: '换一批' });
+  await app.post('/api/chat', { message: '来一首 Y' });
+  await waitFor(async () => (await queued(app)).length === 3, 'the whole list');
+  assert.deepEqual(await queued(app), ['Y', 'slow', 'B']);
+});
+
+test('closing while a new list is being looked up keeps the old one', async t => {
+  const app = await startApp(t);
+  await app.post('/api/queue/resolve', { queries: ['A', 'B'] });
+  app.djReplies({ play: ['slow'] });
+  await app.post('/api/chat', { message: '换一批' });
+  assert.deepEqual(await queued(app), []); // 界面上旧的已经不算数了
+  app.proc.kill('SIGKILL');
+  await once(app.proc, 'exit');
+  const db = new DatabaseSync(path.join(app.dir, 'state.db'));
+  const saved = JSON.parse(db.prepare("SELECT value FROM prefs WHERE key = 'queue'").get().value);
+  db.close();
+  assert.deepEqual(saved.map(s => s.name), ['A', 'B']);
 });

@@ -35,8 +35,11 @@
 | 「来一首 晴天」「播放 晴天」 | 马上放这首，放完接着放原来的队列 |
 | 「来一首 youtube: lofi」 | 只在指定的来源里找，可以写 `网易云:`、`youtube:`、`spotify:` |
 | 「在 YouTube 上帮我找 5 首汪苏泷的歌」 | DJ 挑歌，也只在你点名的来源里找 |
+| 「把 juliet 也加进列表」 | 只在末尾加上这首，原来的列表和正在放的歌都不动 |
 | 「搜歌 晴天」 | 把找到的几首加到播放列表末尾，不打断正在放的 |
 | 「下一首」「上一首」「暂停」「继续」「静音」 | 跟按钮一样，立刻生效 |
+
+播放列表也可以自己改：在 Queue 右边的框里写歌名和歌手，按 ＋ 加到末尾（也能写 `youtube:` 这样的前缀）；点每行右边的 × 删掉那首。
 
 ## 连接音乐
 
@@ -103,7 +106,7 @@ npm start
 然后打开 <http://localhost:8080>。数据库 `state.db` 和 `user/` 都在项目文件夹里，不会被提交。
 
 > [!WARNING]
-> 从源码运行时，同一个局域网里的设备默认也能打开它、用你的 Claude 聊天，而且没有密码。只想自己用，就设 `HOST=127.0.0.1`。exe 默认只对本机开放。
+> 从源码运行时，同一个局域网里的设备默认也能打开它、用你的 Claude 聊天，而且没有密码。只想自己用，就设 `HOST=127.0.0.1`。其他设备要用 IP、机器名或 `.local` / `.lan` 结尾的网址打开，公网域名会被拒绝。exe 默认只对本机开放。
 
 <details>
 <summary>环境变量</summary>
@@ -139,16 +142,18 @@ npm run build:exe    # 打出 dist/Claudio.exe，在哪个系统上都行
                                    └─ 选好的歌 ─→ 各来源同时找 ─→ 队列
 ```
 
-每次问 Claude，都会带上 DJ 人设、你的口味文件、当前时间和今天的安排、最近放过的歌，以及最近的对话。它回一个 JSON：`say` 是说的话，`play` 是歌单，`reason` 是选歌理由。
+每次问 Claude，都会带上 DJ 人设、你的口味文件、当前时间和今天的安排、最近放过的歌，以及最近的对话。它回一个 JSON：`say` 是说的话，`play` 是歌单，`add` 说明是往列表里加还是换一份新的，`reason` 是选歌理由。
 
 定时节目走的是同一条路，只在程序开着的时候才会触发：
 
 | 名字 | 时间 | 做什么 |
 |---|---|---|
-| `plan-today` | 每天 07:00 | 排好当天各个时段的方向，放几首开场 |
+| `plan-today` | 每天 07:00 | 排好当天各个时段的方向，推荐几首开场 |
 | `morning-brief` | 每天 09:00 | 早间开场和几首歌 |
-| `mood-check` | 每个整点 | 看看最近在听什么，决定要不要换氛围 |
-| `calendar-hook` | 收到日历事件时 | 根据会议、通勤、睡觉调整 |
+| `mood-check` | 每个整点（7 点、9 点除外） | 看看最近在听什么，推荐几首。两小时没放过歌就跳过 |
+| `calendar-hook` | 收到日历事件时 | 根据会议、通勤、睡觉换一份歌单 |
+
+前三个推荐的歌接在播放列表末尾，不打断正在放的；早上那两个，列表空着时会直接开始放。
 
 <details>
 <summary>目录</summary>
@@ -185,6 +190,7 @@ test/                  测试
 | GET | `/api/now`、`/api/next` | 正在放的歌、队列 |
 | POST | `/api/plays` | 播放器上报开始放的歌 `{id, name, artists, source}` |
 | GET | `/api/lyrics` | 歌词 `?source=ncm&id=…`；Spotify 的歌还要带 `name`、`artist`、`duration`（毫秒） |
+| POST | `/api/queue/add`、`/api/queue/remove` | 往队列末尾加一首 `{query}`、删一首 `{id}` |
 | POST | `/api/queue/resolve` | 直接指定歌单 `{queries: ["歌名 - 艺人"]}` |
 | GET | `/api/taste`、`/api/plan/today` | 口味文件、今天的安排 |
 | GET、PUT | `/api/settings` | 设置。只能在本机改，密钥不会回传 |
@@ -193,7 +199,7 @@ test/                  测试
 | GET | `/api/scheduler` | 定时节目和下次时间 |
 | POST | `/api/scheduler/fire/:name` | 立刻触发一个定时节目 |
 | POST | `/api/hook/calendar` | 送一个日历事件进来 `{title, starts_at, …}` |
-| | `/api/ncm/*`、`/api/spotify/*` | 登录、搜索和播放 |
+| | `/api/ncm/*`、`/api/spotify/*` | 登录和播放 |
 | WS | `/stream` | 推送 `say`、`chat`、`queue`、`now`、`tick`、`notice` |
 
 ```bash

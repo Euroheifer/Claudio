@@ -105,6 +105,14 @@ test('when the exe cannot be replaced it stays, and the user is told where to do
   assert.match(u.said[0], /手动下载/);
 });
 
+test('a full disk ends the download with the reason, instead of waiting forever', { skip: !fs.existsSync('/dev/full') }, async t => {
+  const u = await setup(t);
+  fs.mkdirSync(path.join(u.root, 'update'));
+  fs.symlinkSync('/dev/full', path.join(u.root, 'update', `${sha}.part`));
+  await assert.rejects(u.run(), { code: 'ENOSPC' });
+  assert.equal(fs.readFileSync(u.exe, 'utf8'), 'old');
+});
+
 test('checking by hand says what happened: installed, still installed, nothing new, failed', async t => {
   const u = await setup(t);
   const start = (opts = {}) => keepUpdated({

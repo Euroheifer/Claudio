@@ -26,7 +26,7 @@ export function readPersona() {
   return readSafe(path.join(APP_ROOT, 'prompts/dj-persona.md'));
 }
 
-// 把 messages 表里的一行变成一句对话；指令、搜歌、报错这些不算对话
+// 把 messages 表里的一行变成一句对话；定时节目的报错不算（旧版本还存过指令和搜歌）
 function chatLine({ role, content }) {
   if (role === 'user') return `用户: ${content}`;
   let msg;
@@ -37,13 +37,7 @@ function chatLine({ role, content }) {
   return `Claudio: ${dj.say}${picks}`;
 }
 
-function recentChat(input) {
-  const rows = state.getRecentMessages(20);
-  // 当前这句已经入库了，但它在「当前输入」里单独给
-  const last = rows.at(-1);
-  if (last?.role === 'user' && String(last.content).trim() === input) rows.pop();
-  return rows.map(chatLine).filter(Boolean).join('\n');
-}
+const recentChat = () => state.getRecentMessages(20).map(chatLine).filter(Boolean).join('\n');
 
 function sourcesLine() {
   const labels = ready => Object.values(sources.all).filter(s => s.ready() === ready).map(s => s.label).join('、');
@@ -80,14 +74,15 @@ export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
     `# 1. 角色 / DJ persona\n${persona || '(persona not yet defined)'}`,
     `# 2. 用户品味语料\n${corpusBlock || '(empty)'}`,
     `# 3. 环境\n${envBlock}`,
-    `# 4. 已检索记忆\n## 最近播放（新 → 旧）\n${memoryBlock}\n\n## 最近对话（旧 → 新）\n${recentChat(input) || '(none yet)'}`,
+    `# 4. 已检索记忆\n## 最近播放（新 → 旧）\n${memoryBlock}\n\n## 最近对话（旧 → 新）\n${recentChat() || '(none yet)'}`,
     `# 5. 当前输入\n${input}`,
     `# 6. 执行轨迹\n${trailBlock}`,
-    `# 输出要求\n只回复一个 JSON 对象，依次是 say / play / reason 三个键：\n` +
+    `# 输出要求\n只回复一个 JSON 对象，依次是 say / play / add / reason 四个键：\n` +
       `- say: 发在聊天框里的话，中文，1-3 句，80 字以内；用户明确要你细说时可以更长\n` +
       `- play: 推荐播放的歌曲数组，每项形如 "歌名 - 艺人"。` +
       `用户点名要在哪个来源找时，每项前面才加上来源，如 "YouTube: 歌名 - 艺人"（${sourcesLine()}）；` +
       `点名的没连接，就在 say 里请用户去 Settings 连接，play 留空\n` +
+      `- add: 用户只是要往现在的播放列表里加歌时写 true，play 里只写新加的，原来的列表会留着；换一份歌单时写 false\n` +
       `- reason: 为什么这样选，一句话，20 字以内`,
   ].join('\n\n');
 }

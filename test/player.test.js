@@ -252,3 +252,108 @@ test('losing NetEase while waiting for the scan says why', async t => {
   player.click('#ncm-login-btn');
   await waitFor(() => /查询失败: getaddrinfo ENOTFOUND/.test(player.visibleText('#ncm-qr-status')), 'visible reason');
 });
+
+const remove = (player, n) => player.document.querySelectorAll('#queue .del')[n].click();
+const queueIs = (player, names) => waitFor(() => player.queue().join() === names.join(), `queue ${names}, not ${player.queue()}`);
+
+test('a song typed into the queue card goes to the end; deleting another one does not interrupt', async t => {
+  const { player } = await playingQueue(t);
+  const form = player.document.querySelector('#queue-add');
+  const add = text => {
+    form.elements[0].value = text;
+    form.dispatchEvent(new player.window.Event('submit', { cancelable: true }));
+  };
+  add('X');
+  await queueIs(player, ['A', 'B', 'C', 'X']);
+  await waitFor(() => form.elements[0].value === '', 'the box to be cleared');
+  add('nohit');
+  await waitFor(() => /没找到「nohit」/.test(player.chat()), 'the reason');
+  assert.equal(form.elements[0].value, 'nohit'); // 留着，改两个字再试
+  remove(player, 1);
+  await queueIs(player, ['A', 'C', 'X']);
+  await player.nowPlaying('A');
+  player.finishTrack();
+  await player.nowPlaying('C');
+});
+
+test('deleting the song that plays goes on with the one after it, and stops after the last', async t => {
+  const { player } = await playingQueue(t);
+  remove(player, 0);
+  await player.nowPlaying('B');
+  assert.deepEqual(player.queue(), ['B', 'C']);
+  await player.send('暂停');
+  remove(player, 0);
+  await waitFor(() => player.title().startsWith('C'), 'C to be loaded');
+  assert.deepEqual([player.state(), player.sounding()], ['PAUSED', []]);
+  remove(player, 0);
+  await waitFor(() => player.state() === 'IDLE', 'the player to stop');
+  assert.deepEqual(player.queue(), []);
+});
+
+test('the hourly check only adds songs at the end: no interruption, no sound while paused', async t => {
+  const { app, player } = await playingQueue(t);
+  app.djReplies({ say: '换点慢的', play: ['X', 'A'] });
+  await app.post('/api/scheduler/fire/mood-check');
+  await queueIs(player, ['A', 'B', 'C', 'X']);
+  assert.ok(player.title().startsWith('A'));
+  await player.send('暂停');
+  app.djReplies({ say: '再来一首', play: ['Y'] });
+  await app.post('/api/scheduler/fire/mood-check');
+  await queueIs(player, ['A', 'B', 'C', 'X', 'Y']);
+  assert.deepEqual([player.state(), player.sounding()], ['PAUSED', []]);
+  assert.match(player.chat(), /会加到播放列表末尾/);
+});
+
+test('a NetEase song that never answers is skipped', async t => {
+  let first = true;
+  const app = await startApp(t, { onAudio(_req, res) { if (first) first = false; else res.end('audio'); } });
+  await app.post('/api/queue/resolve', { queries: ['A', 'B'] });
+  const player = await openPlayer(t, app);
+  await waitFor(() => player.queue().length === 2, 'queue');
+  const { setTimeout: real } = player.window;
+  player.window.setTimeout = (fn, ms) => real(fn, ms >= 20_000 ? 300 : ms); // 不真的等 20 秒
+  player.click('#queue li');
+  await player.nowPlaying('B');
+  assert.match(player.chat(), /跳过「A」：网易云太久没有回应/);
+  await new Promise(r => setTimeout(r, 400)); // 正常放着的歌不会被计时器打断
+  await player.nowPlaying('B');
+});
+
+test('asking the DJ to add a song keeps the list and the song that plays', async t => {
+  const { app, player } = await playingQueue(t);
+  app.djReplies({ say: 'juliet 加进来了', play: ['juliet', 'nohit', 'offline'], add: true });
+  await player.send('把 juliet 也加入列表');
+  await queueIs(player, ['A', 'B', 'C', 'juliet', 'nohit', 'offline']);
+  await player.nowPlaying('A');
+  assert.match(player.chat(), /1 首歌没查成: 网易云: getaddrinfo/); // 没加成要说
+  app.djReplies({ say: '再加一首', play: ['X'], add: true });
+  await player.send('再加一首 X');
+  await queueIs(player, ['A', 'B', 'C', 'juliet', 'nohit', 'offline', 'X']);
+  assert.equal(player.chat().match(/没查成/g).length, 1); // 之前没查成的不再说一遍
+});
+
+test('the morning shows leave an existing list alone, and open with music when it is empty', async t => {
+  const { app, player } = await playingQueue(t);
+  await player.send('暂停');
+  app.djReplies({ say: '早', play: ['M'] });
+  await app.post('/api/scheduler/fire/morning-brief');
+  await queueIs(player, ['A', 'B', 'C', 'M']);
+  assert.deepEqual([player.state(), player.sounding()], ['PAUSED', []]);
+  await app.post('/api/queue/resolve', { queries: [] });
+  await queueIs(player, []);
+  await app.post('/api/scheduler/fire/plan-today');
+  await player.nowPlaying('M');
+});
+
+test('a NetEase song that runs dry halfway is skipped', async t => {
+  const { player } = await playingQueue(t);
+  const { setTimeout: real } = player.window;
+  player.window.setTimeout = (fn, ms) => real(fn, ms >= 20_000 ? 200 : ms);
+  player.audio.dispatchEvent(new player.window.Event('waiting'));
+  await player.nowPlaying('B');
+  assert.match(player.chat(), /跳过「A」：网易云太久没有回应/);
+  player.audio.dispatchEvent(new player.window.Event('waiting'));
+  player.audio.dispatchEvent(new player.window.Event('playing')); // 数据又来了
+  await new Promise(r => setTimeout(r, 300));
+  await player.nowPlaying('B');
+});

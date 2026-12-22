@@ -84,8 +84,10 @@ function handleEvent(msg) {
     return;
   }
   if (msg.type === 'queue') {
+    const at = msg.removed && msg.removed === _source?.song.id ? _source.idx : -1; // 先记下，重画后就没了
     renderQueue(msg.items ?? []);
-    const failed = (msg.items ?? []).filter(x => x.status === 'error');
+    if (at >= 0) currentRemoved(at);
+    const failed = ((msg.edited ? msg.added : msg.items) ?? []).filter(x => x.status === 'error');
     if (failed.length) appendSys(`${failed.length} 首歌没查成: ${failed[0].error}`);
     return;
   }
@@ -182,6 +184,7 @@ function renderResult(result) {
     el.innerHTML = `
       <div>${say}</div>
       ${plays ? `<ol class="play">${plays}</ol>` : ''}
+      ${plays && result.add ? '<div class="reason">会加到播放列表末尾</div>' : ''}
       ${reason}
     `;
   } else if (result.error) {
@@ -205,7 +208,7 @@ function renderResult(result) {
     _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
   }
-  if (result.kind === 'claude' && result.play?.length) {
+  if (result.kind === 'claude' && result.play?.length && !result.add) {
     renderQueue(result.play);
     if (_speaker) startQueue();
   }
@@ -348,6 +351,7 @@ function renderResolvedQueue(items) {
   // 队列换了，正在放的这首可能挪了位置，也可能不在里面了（-1，放完从头开始）
   if (_source) _source.idx = _playlist.findIndex(x => x.id === _source.song.id);
   const ol = $('#queue');
+  const focused = [...ol.querySelectorAll('.del')].indexOf(document.activeElement); // 用键盘连着删时，焦点别丢
   ol.innerHTML = '';
   $('#queue-count').textContent = `${items.length} TRACK${items.length === 1 ? '' : 'S'}`;
   for (const [i, item] of items.entries()) {
@@ -376,10 +380,61 @@ function renderResolvedQueue(items) {
         <span class="artists" style="color:var(--err)">${item.status === 'error' ? '搜索失败' : '未匹配'}</span>
       `;
     }
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'del';
+    del.textContent = '×';
+    del.title = '从播放列表删除';
+    del.setAttribute('aria-label', `删除「${item.name ?? item.query}」`);
+    del.addEventListener('click', e => {
+      e.stopPropagation(); // 点整行是播放
+      editQueue('remove', { id: item.id ?? item.query });
+    });
+    li.appendChild(del);
     ol.appendChild(li);
   }
+  if (focused >= 0) [...ol.querySelectorAll('.del')].at(Math.min(focused, items.length - 1))?.focus();
   markCurrentInQueue();
   if (_startWhenReady) startQueue();
+}
+
+// 结果由 WS 广播回来，所有窗口一起变
+async function editQueue(action, body) {
+  try {
+    const r = await fetch(`/api/queue/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.error);
+    return out;
+  } catch (e) {
+    appendSys(`播放列表没改成：${e.message}`);
+  }
+}
+
+$('#queue-add').addEventListener('submit', async e => {
+  e.preventDefault();
+  const [box, btn] = e.target.elements;
+  const query = box.value.trim();
+  if (!query || btn.disabled) return;
+  btn.disabled = true;
+  const added = await editQueue('add', { query });
+  btn.disabled = false;
+  if (!added) return;
+  box.value = '';
+  renderQueue(added.queue);
+  $('#queue').scrollTop = $('#queue').scrollHeight;
+  appendSys(`已加到播放列表末尾：${added.song.name} - ${added.song.artists.join(' / ')}`);
+});
+
+// 正在放的这首被删了：换成补上来的那首，暂停着就不出声
+function currentRemoved(at) {
+  if (_wantsSound) return playQueueIdx(at);
+  if (at >= _playlist.length) return goIdle();
+  loadQueueIdx(at);
+  setPlayerState('PAUSED');
 }
 
 // 从头放队列；还没解析完就等 renderResolvedQueue 来接

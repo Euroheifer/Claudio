@@ -109,7 +109,8 @@ class AudioEngine extends Engine {
   constructor(el) {
     super();
     this.el = el;
-    el.addEventListener('playing', () => this.emit('playing'));
+    el.addEventListener('playing', () => { this.watch(null); this.emit('playing'); });
+    el.addEventListener('waiting', () => { if (!el.paused) this.#giveUpLater(); }); // 放到一半没数据了
     // 放完、加载失败时浏览器也会发 pause，不算暂停
     el.addEventListener('pause', () => { if (el.paused && !el.ended && !this.failing) this.emit('paused'); });
     el.addEventListener('ended', () => this.emit('ended'));
@@ -131,15 +132,19 @@ class AudioEngine extends Engine {
   play() {
     const { track } = this;
     if (this.failing) return; // 正在查原因，马上就会跳过
+    if (this.el.paused) this.#giveUpLater();
     this.el.play().catch(e => {
       // 切歌打断、加载失败（由 error 事件处理）都不用报
       if (this.track !== track || e.name === 'AbortError' || e.name === 'NotSupportedError') return;
+      this.watch(null);
       if (e.name === 'NotAllowedError') this.emit('blocked');
       else this.fail(e);
     });
   }
 
-  pause() { this.el.pause(); }
+  #giveUpLater() { this.watch(() => this.fail({ message: '网易云太久没有回应' })); }
+
+  pause() { this.watch(null); this.el.pause(); }
   seek(sec) { this.el.currentTime = sec; }
   applyVolume() { this.el.volume = this.volume; this.el.muted = this.muted; }
 
@@ -154,6 +159,7 @@ class AudioEngine extends Engine {
     const { track } = this;
     if (!track || this.failing) return;
     this.failing = true;
+    this.watch(null);
     const message = await whyNoSong(track.id);
     if (this.track === track) this.fail({ message });
   }

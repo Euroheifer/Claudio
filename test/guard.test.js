@@ -40,6 +40,13 @@ test('when listening on this computer only, foreign Host names are refused every
   assert.equal(await request(app, 'GET', '/api/next', {}), 200);
 });
 
+test('from source, the local network may open it, but a public name that points here is refused', async t => {
+  const app = await startApp(t);
+  const next = Host => request(app, 'GET', '/api/next', { Host });
+  for (const Host of ['192.168.1.5:8080', '[fe80::1]:8080', 'my-pc:8080', 'my-pc.local', 'localhost:8080']) assert.equal(await next(Host), 200, Host);
+  for (const Host of ['evil.example:8080', '127.0.0.1.evil.example', 'local.evil.example']) assert.equal(await next(Host), 403, Host);
+});
+
 test('the app itself and webhooks without an Origin still work', async t => {
   const app = await startApp(t);
   assert.equal(await request(app, 'PUT', '/api/settings', { Origin: app.base }, { sources: ['ncm'] }), 200);
