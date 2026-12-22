@@ -75,8 +75,9 @@ function quitWhenClosed({ server, clients, shutdown }) {
   });
   const timer = setInterval(idle.tick, 1000);
   server.on('request', req => {
-    // 另一次双击会先来问 /api/health，说明马上有新窗口
-    if (req.url === '/api/health') idle.expectWindow();
+    // 另一次双击会先来问 /api/health，说明马上有新窗口。
+    // Settings 页也会问，但浏览器发的带 Sec-Fetch-Site，不算
+    if (req.url === '/api/health' && !req.headers['sec-fetch-site']) idle.expectWindow();
     else pageLoaded = true;
   });
   return idle;
