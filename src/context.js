@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as state from './state.js';
+import * as sources from './sources/index.js';
 import { APP_ROOT, DATA_DIR } from './paths.js';
 import { localDay } from './time.js';
 
@@ -44,6 +45,12 @@ function recentChat(input) {
   return rows.map(chatLine).filter(Boolean).join('\n');
 }
 
+function sourcesLine() {
+  const labels = ready => Object.values(sources.all).filter(s => s.ready() === ready).map(s => s.label).join('、');
+  const missing = labels(false);
+  return `已连接：${labels(true)}${missing && `；没连接：${missing}`}`;
+}
+
 export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
   const persona = readPersona();
   const corpus = readUserCorpus();
@@ -78,7 +85,9 @@ export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
     `# 6. 执行轨迹\n${trailBlock}`,
     `# 输出要求\n只回复一个 JSON 对象，依次是 say / play / reason 三个键：\n` +
       `- say: 发在聊天框里的话，中文，1-3 句，80 字以内；用户明确要你细说时可以更长\n` +
-      `- play: 推荐播放的歌曲数组，每项形如 "歌名 - 艺人"\n` +
+      `- play: 推荐播放的歌曲数组，每项形如 "歌名 - 艺人"。` +
+      `用户点名要在哪个来源找时，每项前面才加上来源，如 "YouTube: 歌名 - 艺人"（${sourcesLine()}）；` +
+      `点名的没连接，就在 say 里请用户去 Settings 连接，play 留空\n` +
       `- reason: 为什么这样选，一句话，20 字以内`,
   ].join('\n\n');
 }

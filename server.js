@@ -48,6 +48,11 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '256kb' }));
 app.use(express.static(path.join(APP_ROOT, 'public'), { extensions: ['html'] }));
 
+// 给界面看的歌单不带「youtube:」；找歌和 DJ 的记忆用原样的
+const forDisplay = result => (Array.isArray(result?.play)
+  ? { ...result, play: result.play.map(p => sources.parseQuery(p).query) }
+  : result);
+
 app.post('/api/chat', async (req, res) => {
   const { message } = req.body ?? {};
   if (!message) return res.status(400).json({ error: 'message required' });
@@ -63,8 +68,9 @@ app.post('/api/chat', async (req, res) => {
       result.playId = result.hits[0].id;
     }
     state.addMessage('assistant', JSON.stringify(result));
-    broadcast({ type: 'chat', result });
-    res.json(result);
+    const shown = forDisplay(result);
+    broadcast({ type: 'chat', result: shown });
+    res.json(shown);
     if (result.kind === 'claude' && Array.isArray(result.play) && result.play.length) {
       resolveAndBroadcastQueue(result.play);
     }
@@ -320,7 +326,7 @@ function setNotice(text) {
 }
 
 scheduler.start({ onTick: async ev => {
-  broadcast({ type: 'tick', ev });
+  broadcast({ type: 'tick', ev: { ...ev, result: forDisplay(ev.result) } });
   if (ev.result?.play?.length) {
     resolveAndBroadcastQueue(ev.result.play);
   }
