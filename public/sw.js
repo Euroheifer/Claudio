@@ -1,5 +1,7 @@
-const VERSION = 'claudio-shell-v10';
-const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.json'];
+const VERSION = 'claudio-shell-v11';
+const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.json', '/icon.svg', '/bg.webp',
+  '/fonts/chakra-petch-latin-500-normal.woff2', '/fonts/chakra-petch-latin-600-normal.woff2',
+  '/fonts/mr-dafoe-latin-400-normal.woff2'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)));

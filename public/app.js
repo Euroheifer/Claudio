@@ -249,8 +249,11 @@ function renderNow(track) {
 function setPlayerState(s) {
   const stateEl = $('#player-state');
   if (stateEl) stateEl.textContent = s;
-  const player = document.querySelector('.player');
-  if (player) player.classList.toggle('is-idle', s === 'IDLE' || s === 'PAUSED');
+  // is-idle 同时决定播放键的图标和落日条纹动不动（见 style.css）
+  const idle = s === 'IDLE' || s === 'PAUSED';
+  document.body.classList.toggle('is-playing', !idle);
+  $('.player')?.classList.toggle('is-idle', idle);
+  $('#btn-play').setAttribute('aria-label', idle ? '播放' : '暂停');
 }
 
 // renderQueue 兼容两种形状：未 resolve 的字符串数组（来自 claude 立刻返回的 play[]）
@@ -449,12 +452,10 @@ _audio.addEventListener('playing', reportPlay);
 _audio.addEventListener('play',  () => {
   _wantsSound = true;
   setPlayerState('PLAYING');
-  $('#btn-play').textContent = '❚❚';
 });
 _audio.addEventListener('pause', () => {
   _wantsSound = false;
   setPlayerState(_audio.currentTime > 0 && _audio.currentTime < _audio.duration ? 'PAUSED' : 'IDLE');
-  $('#btn-play').textContent = '▶';
 });
 
 _audio.addEventListener('timeupdate', () => {

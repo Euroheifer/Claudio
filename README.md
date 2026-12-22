@@ -129,6 +129,7 @@ claudio/
 │   ├── tts.js            Fish + macOS say 双引擎 + hash 缓存
 │   └── ncm.js            NeteaseCloudMusicApi 进程内包装
 ├── public/                PWA（HTML / CSS / JS / SW / manifest）
+├── design/background.html 背景图的源文件（画出 public/bg.webp）
 ├── prompts/dj-persona.md  DJ 人设
 ├── user/                  用户语料（你自己填）
 ├── cache/tts/             TTS 缓存
@@ -142,7 +143,8 @@ Claudio 调用以下外部服务，使用时请自行确认你遵守它们各自
 - **Anthropic Claude**（通过 `claude` CLI）—— 你需自己拥有 Max 订阅或 Anthropic API 凭据
 - **NeteaseCloudMusicApi**（非官方第三方包）—— 间接调用网易云音乐 API，仅供个人非商业使用
 - **Fish Audio**（可选 TTS）—— 自带 API key
-- **Google Fonts**（PWA 字体）—— 在线加载
+
+界面字体 Chakra Petch、Mr Dafoe 随仓库分发（`public/fonts/`，SIL OFL 1.1），不依赖在线字体服务。
 
 本项目是个人玩具，没有任何商业用途，作者对使用结果不负责。
 

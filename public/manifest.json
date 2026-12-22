@@ -4,8 +4,8 @@
   "description": "个人 AI 电台",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0c0c10",
-  "theme_color": "#0c0c10",
+  "background_color": "#12062e",
+  "theme_color": "#12062e",
   "lang": "zh-CN",
-  "icons": []
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

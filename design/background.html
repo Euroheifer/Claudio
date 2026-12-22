@@ -1,0 +1,154 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Claudio 背景图源文件</title>
+<!-- public/bg.webp 由这个页面画出来。改完后：
+     用浏览器打开本文件 → 控制台执行 save() → 用下载到的 bg.webp 覆盖 public/bg.webp -->
+<style>body{margin:0;background:#000}canvas{width:100%;display:block}</style>
+<canvas id="c" width="2560" height="1440"></canvas>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d');
+const W = 2560, H = 1440, HZ = 960, CX = W / 2;   // HZ: 地平线
+let seed = 20260521;                               // 固定种子，每次画出来都一样
+const rnd = (a = 1, b) => {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  const r = seed / 4294967296;
+  return b === undefined ? r * a : a + r * (b - a);
+};
+const pick = a => a[Math.floor(rnd(a.length))];
+const lin = (x0, y0, x1, y1, stops) => {
+  const l = g.createLinearGradient(x0, y0, x1, y1);
+  stops.forEach(([o, s]) => l.addColorStop(o, s));
+  return l;
+};
+const glow = (x, y, r, color, a = 1) => {
+  const l = g.createRadialGradient(x, y, 0, x, y, r);
+  l.addColorStop(0, color); l.addColorStop(1, 'transparent');
+  g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = a;
+  g.fillStyle = l; g.fillRect(x - r, y - r, r * 2, r * 2); g.restore();
+};
+
+// ---- 天空 ----
+g.fillStyle = lin(0, 0, 0, HZ, [
+  [0, '#0b0524'], [.3, '#1c0a48'], [.58, '#4b1484'], [.8, '#a3249c'], [.94, '#ff4d9d'], [1, '#ff8fb0'],
+]);
+g.fillRect(0, 0, W, HZ);
+for (let i = 0; i < 420; i++) {
+  const y = rnd(HZ * .55);
+  g.globalAlpha = rnd(.15, .85) * (1 - y / (HZ * .62));
+  g.fillStyle = pick(['#fff', '#ffd6f4', '#cdbcff']);
+  g.beginPath(); g.arc(rnd(W), y, rnd(.6, 2), 0, 7); g.fill();
+}
+g.globalAlpha = 1;
+glow(420, 260, 760, '#5a22c8', .55); glow(2200, 330, 820, '#8a1fb0', .45);
+
+// ---- 条纹落日 ----
+const SR = 330, SY = HZ - 210;
+glow(CX, SY, 900, '#ff3f9e', .6);
+const sun = document.createElement('canvas'); sun.width = sun.height = SR * 2;
+const s = sun.getContext('2d');
+const sg = s.createLinearGradient(0, 0, 0, SR * 2);
+[[0, '#ffb7a0'], [.24, '#ff7d98'], [.52, '#ff3f9f'], [1, '#a526e0']].forEach(([o, k]) => sg.addColorStop(o, k));
+s.fillStyle = sg; s.beginPath(); s.arc(SR, SR, SR, 0, 7); s.fill();
+s.globalCompositeOperation = 'destination-out';
+for (let i = 0, y = SR * .5; i < 12; i++, y += 38) s.fillRect(0, y, SR * 2, 4 + i * 2.2);
+g.drawImage(sun, CX - SR, SY - SR);
+
+// ---- 楼群：越近越暗，窗越亮 ----
+const SIGNS = ['深夜电台', '拉面', '酒吧', '卡带', '霓虹', '唱片行', '夜班', '茶餐厅', '合成器'];
+const NEON = ['#ff4fb8', '#b06bff', '#5fe3ff', '#ff7ad9'];
+function tower(x, w, h, layer) {
+  const top = HZ - h, body = ['#6d2198', '#37105f', '#150630'][layer], haze = ['#b83aa6', '#5f1a86', '#2b0c52'][layer];
+  g.fillStyle = lin(0, top, 0, HZ, [[0, body], [1, haze]]);
+  g.fillRect(x, top, w, h);
+  if (rnd() < .5) { const k = rnd(.3, .7); g.fillRect(x + w * (1 - k) / 2, top - h * .07, w * k, h * .08); }
+  if (layer && rnd() < .55) {                                       // 天线 + 警示灯
+    const ax = x + w * rnd(.25, .75), ah = rnd(30, 110);
+    g.fillRect(ax, top - ah, 3, ah);
+    g.fillStyle = '#ff5a86'; g.fillRect(ax - 1.5, top - ah - 4, 6, 6); glow(ax + 1, top - ah, 26, '#ff3d7f', .9);
+  }
+  if (!layer) return;
+  const cell = layer === 1 ? 13 : 19, lit = layer === 1 ? .2 : .3;  // 窗
+  for (let wy = top + 14; wy < HZ - 16; wy += cell * 1.25) {
+    const row = rnd() < .12;
+    for (let wx = x + 9; wx < x + w - 9; wx += cell) {
+      if (!row && rnd() > lit) continue;
+      g.globalAlpha = rnd(.25, layer === 1 ? .6 : .9);
+      g.fillStyle = pick(['#ffb3e6', '#ff6ec7', '#c79bff', '#8fe9ff', '#ffd9a8']);
+      g.fillRect(wx, wy, cell * .5, cell * .55);
+    }
+  }
+  g.globalAlpha = 1;
+  if (layer === 2) {                                                // 轮廓霓虹边
+    g.save(); g.globalAlpha = .7; g.strokeStyle = pick(NEON); g.lineWidth = 2;
+    g.shadowColor = g.strokeStyle; g.shadowBlur = 16;
+    g.beginPath(); g.moveTo(x, HZ); g.lineTo(x, top); g.lineTo(x + w, top); g.stroke(); g.restore();
+  }
+}
+// 两侧高、中间低，给落日让位（手机竖屏也正好看到中间）
+const rise = x => Math.pow(Math.min(1, Math.abs(x - CX) / (W * .5)), .8);
+function row(layer, wMin, wMax, hLow, hHigh) {
+  for (let x = -40; x < W;) {
+    const w = rnd(wMin, wMax), k = rise(x + w / 2);
+    tower(x, w, (hLow + (hHigh - hLow) * k) * rnd(.68, 1.12), layer);
+    x += w + rnd(-6, layer === 2 ? 34 : 8);
+  }
+}
+row(0, 50, 120, 80, 420);
+g.fillStyle = lin(0, HZ - 420, 0, HZ, [[0, 'transparent'], [1, 'rgba(255,90,170,.35)']]); g.fillRect(0, HZ - 420, W, 420);
+row(1, 70, 150, 60, 560);
+g.fillStyle = lin(0, HZ - 300, 0, HZ, [[0, 'transparent'], [1, 'rgba(190,50,190,.35)']]); g.fillRect(0, HZ - 300, W, 300);
+row(2, 110, 210, 36, 690);
+
+// ---- 竖排霓虹招牌 ----
+function sign(x, y, text, color, size) {
+  const h = size * 1.22 * text.length + size * .5, w = size * 1.5;
+  g.save();
+  g.fillStyle = 'rgba(16,4,40,.86)'; g.fillRect(x, y, w, h);
+  g.shadowColor = color; g.shadowBlur = 34; g.strokeStyle = color; g.lineWidth = 3.5; g.strokeRect(x, y, w, h);
+  g.font = `700 ${size}px "PingFang SC","Noto Sans SC","WenQuanYi Zen Hei",sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  for (let pass = 0; pass < 2; pass++) {
+    g.fillStyle = pass ? '#fff4fd' : color; g.globalAlpha = pass ? .85 : 1;
+    [...text].forEach((ch, i) => g.fillText(ch, x + w / 2, y + size * .36 + i * size * 1.22));
+  }
+  g.restore();
+  glow(x + w / 2, y + h / 2, h * .95, color, .38);
+}
+sign(150, 470, SIGNS[0], NEON[0], 54); sign(470, 610, SIGNS[3], NEON[2], 42); sign(742, 700, SIGNS[1], NEON[1], 36);
+sign(1690, 690, SIGNS[7], NEON[3], 36); sign(1985, 560, SIGNS[5], NEON[1], 46); sign(2330, 440, SIGNS[8], NEON[0], 54);
+sign(2210, 740, SIGNS[2], NEON[2], 34);
+
+// ---- 飞车光轨 ----
+g.save(); g.globalCompositeOperation = 'screen';
+for (const [x, y, len, col] of [[300, 330, 420, '#ff6ec7'], [1720, 268, 520, '#7fe7ff'], [820, 420, 260, '#c79bff'], [2050, 388, 300, '#ff9ad5']]) {
+  g.fillStyle = lin(x, 0, x + len, 0, [[0, 'transparent'], [.92, col], [1, '#fff']]);
+  g.fillRect(x, y, len, 3); glow(x + len, y + 1, 34, col, .9);
+}
+g.restore();
+
+// ---- 湿地面：倒影 + 透视网格 ----
+g.fillStyle = lin(0, HZ, 0, H, [[0, '#4a1178'], [.35, '#210a4c'], [1, '#0a0420']]); g.fillRect(0, HZ, W, H - HZ);
+g.save(); g.beginPath(); g.rect(0, HZ, W, H - HZ); g.clip();
+g.globalAlpha = .62; g.filter = 'blur(9px)'; g.translate(0, HZ); g.scale(1, -.72); g.drawImage(c, 0, 0, W, HZ, 0, -HZ, W, HZ); g.restore();
+g.fillStyle = lin(0, HZ, 0, H, [[0, 'rgba(20,6,48,.05)'], [1, 'rgba(8,3,26,.86)']]); g.fillRect(0, HZ, W, H - HZ);
+g.save(); g.beginPath(); g.rect(0, HZ, W, H - HZ); g.clip();
+g.strokeStyle = '#ff63c6'; g.shadowColor = '#ff2fa8'; g.shadowBlur = 14;
+for (let i = -34; i <= 34; i++) { g.globalAlpha = .5; g.lineWidth = 2; g.beginPath(); g.moveTo(CX + i * 34, HZ); g.lineTo(CX + i * 300, H); g.stroke(); }
+for (let i = 0; i < 15; i++) { const y = HZ + (H - HZ) * Math.pow(i / 14, 2.3); g.globalAlpha = .2 + .5 * i / 14; g.lineWidth = 1.2 + i * .14; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+g.restore();
+glow(CX, HZ, 1000, '#ff4fa8', .38);
+g.fillStyle = 'rgba(255,190,226,.9)'; g.fillRect(0, HZ - 1, W, 2);
+
+// ---- 细雨、暗角、颗粒 ----
+g.save(); g.strokeStyle = '#e6ccff'; g.lineWidth = 1.2;
+for (let i = 0; i < 520; i++) { const x = rnd(W + 200), y = rnd(H), l = rnd(16, 46); g.globalAlpha = rnd(.04, .17); g.beginPath(); g.moveTo(x, y); g.lineTo(x - l * .2, y + l); g.stroke(); }
+g.restore();
+g.fillStyle = lin(0, 0, 0, H, [[0, 'rgba(8,3,26,.5)'], [.25, 'transparent'], [.75, 'transparent'], [1, 'rgba(8,3,26,.5)']]); g.fillRect(0, 0, W, H);
+const im = g.getImageData(0, 0, W, H), d = im.data;
+for (let i = 0; i < d.length; i += 4) { const n = rnd(-5, 5); d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+g.putImageData(im, 0, 0);
+
+function save() {
+  c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'bg.webp'; a.click(); }, 'image/webp', .8);
+}
+</script>
