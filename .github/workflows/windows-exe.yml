@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号，比如 0.1.1（留空就用 package.json 里的）'
+        description: '版本号，比如 0.2.1（留空就用 package.json 里的）'
         required: false
 
 permissions:
@@ -48,7 +48,7 @@ jobs:
         run: |
           v="${WANTED#v}"
           if [ -n "$v" ]; then
-            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::版本号要写成 0.1.1 这样"; exit 1; }
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::版本号要写成 0.2.1 这样"; exit 1; }
             npm version --no-git-tag-version --allow-same-version "$v"
           fi
           v="$(node -p "require('./package.json').version")"

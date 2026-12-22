@@ -3,6 +3,8 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import sea from 'node:sea';
+import pkg from '../package.json' with { type: 'json' };
 import { removeOldAssets, unpackAssets } from './assets.js';
 import { openDefault, openWindow } from './browser.js';
 import { dataDir, setServerEnv } from './env.js';
@@ -10,6 +12,7 @@ import { idleWatch } from './idle.js';
 import { redirectConsole } from './log.js';
 import { choosePort, savePort, waitForClaudio } from './port.js';
 import { installProxy, parseEnv, systemProxy, toEnv } from './proxy.js';
+import { keepUpdated } from './update.js';
 
 const data = dataDir();
 const logFile = path.join(data, 'claudio.log');
@@ -72,10 +75,12 @@ function quitWhenClosed({ server, clients, shutdown }) {
   });
   const timer = setInterval(idle.tick, 1000);
   server.on('request', req => {
-    // 另一次双击会先来问 /api/health，说明马上有新窗口
-    if (req.url === '/api/health') idle.expectWindow();
+    // 另一次双击会先来问 /api/health，说明马上有新窗口。
+    // Settings 页也会问，但浏览器发的带 Sec-Fetch-Site，不算
+    if (req.url === '/api/health' && !req.headers['sec-fetch-site']) idle.expectWindow();
     else pageLoaded = true;
   });
+  return idle;
 }
 
 async function main() {
@@ -98,8 +103,18 @@ async function main() {
     const { setExtraEnv } = await import('../src/claude.js');
     setExtraEnv(async () => toEnv(await proxy()));
   }
-  quitWhenClosed(app);
+  const idle = quitWhenClosed(app);
   await openWindow(url(), data);
+  if (process.platform === 'win32' && sea.isSea()) {
+    keepUpdated({
+      exe: process.execPath,
+      dir: path.join(data, 'update'),
+      current: pkg.version,
+      latest: process.env.CLAUDIO_UPDATE_URL, // 只给 smoke.js 用
+      notify: app.setNotice,
+      onInstalled: idle.hurry, // 关掉窗口马上再打开，也要是新版
+    });
+  }
 }
 
 redirectConsole(logFile);

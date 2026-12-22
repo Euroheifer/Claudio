@@ -76,10 +76,9 @@ export function buildSystemPrompt({ env = {}, input = '', trail = [] } = {}) {
     `# 4. 已检索记忆\n## 最近播放（新 → 旧）\n${memoryBlock}\n\n## 最近对话（旧 → 新）\n${recentChat(input) || '(none yet)'}`,
     `# 5. 当前输入\n${input}`,
     `# 6. 执行轨迹\n${trailBlock}`,
-    `# 输出要求\n请回复一个 JSON 对象，键固定为 say / play / reason / segue：\n` +
-      `- say: 你这一段要播报的话\n` +
+    `# 输出要求\n只回复一个 JSON 对象，依次是 say / play / reason 三个键：\n` +
+      `- say: 发在聊天框里的话，中文，1-3 句，80 字以内；用户明确要你细说时可以更长\n` +
       `- play: 推荐播放的歌曲数组，每项形如 "歌名 - 艺人"\n` +
-      `- reason: 这一段的内在动机（不会读给用户）\n` +
-      `- segue: 下一段的过渡提示（可空）`,
+      `- reason: 为什么这样选，一句话，20 字以内`,
   ].join('\n\n');
 }

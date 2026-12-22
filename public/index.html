@@ -225,17 +225,10 @@
       </div>
       <div class="card glass">
         <div class="card__label">DJ</div>
-        <p class="muted">都可以不填：DJ 默认用系统自带的语音，填了 Fish Audio 的 key 声音更自然。</p>
+        <p class="muted">DJ 由你电脑上的 Claude Code 驱动，一般能自动找到，不用填。</p>
         <form class="settings-form" autocomplete="off">
           <label for="set-claude">claude 程序的位置</label>
           <input id="set-claude" name="claudeBin" data-setting type="text" spellcheck="false" placeholder="自动查找" />
-          <label for="set-fish-key">Fish Audio API key</label>
-          <div class="field">
-            <input id="set-fish-key" name="fishApiKey" data-setting type="password" autocomplete="new-password" spellcheck="false" />
-            <button type="button" class="ghost" data-clear="fishApiKey" hidden>清除</button>
-          </div>
-          <label for="set-fish-voice">Fish Audio 音色 ID</label>
-          <input id="set-fish-voice" name="fishVoiceId" data-setting type="text" spellcheck="false" />
           <div class="row"><button type="submit">保存</button></div>
           <p class="form-msg" role="status"></p>
         </form>
@@ -250,7 +243,8 @@
       </div>
       <div class="card glass">
         <div class="card__label">关于</div>
-        <p class="muted">Claudio · 个人 AI 电台 · v0.1.0</p>
+        <p class="muted">Claudio · 个人 AI 电台 · <span id="set-version"></span></p>
+        <p class="muted" id="set-notice"></p>
       </div>
     </section>
   </main>

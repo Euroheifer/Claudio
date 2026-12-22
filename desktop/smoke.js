@@ -1,17 +1,37 @@
-// 在真的 Windows 上把 Claudio.exe 跑一遍：启动 → Edge 窗口连上 → 语音 → 关窗口后退出
+// 在真的 Windows 上把 Claudio.exe 跑两遍：
+//   第一遍：启动 → Edge 窗口连上 → 聊天和搜歌 → 更新掉自己 → 关窗口后退出
+//   第二遍：打开的是换上来的新文件，旧的已经删掉
 //   node desktop/smoke.js dist/Claudio.exe
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-const data = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-smoke-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-smoke-'));
+const data = path.join(root, 'data');
 const logFile = path.join(data, 'claudio.log');
 const base = 'http://127.0.0.1:8787';
+const exe = path.join(root, '下载 目录', 'Claudio.exe');
+fs.mkdirSync(path.dirname(exe));
+fs.copyFileSync(process.argv[2], exe);
+
+// 冒充 GitHub。「新版」是同一个 exe 末尾多几个字节：照样能跑，但认得出来
+const sha256 = buf => createHash('sha256').update(buf).digest('hex');
+const newExe = Buffer.concat([fs.readFileSync(exe), Buffer.from('new version')]);
+let newest = 'v999.0.0';
+const github = http.createServer((req, res) => {
+  if (req.url === '/Claudio.exe') return res.end(newExe);
+  res.end(JSON.stringify({ tag_name: newest, assets: [{
+    name: 'Claudio.exe', digest: `sha256:${sha256(newExe)}`, browser_download_url: `http://${req.headers.host}/Claudio.exe`,
+  }] }));
+}).listen(0, '127.0.0.1');
+await once(github, 'listening');
 
 const powershell = async script => (await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
   { env: { ...process.env, SMOKE_PROFILE: path.join(data, 'browser') } })).stdout.trim();
@@ -30,62 +50,71 @@ async function waitFor(what, fn, ms) {
 
 // 每次都用新连接：两步之间可能隔很久，旧连接已经被服务器关了，用它会报 ECONNRESET
 const request = (url, { headers, ...opts } = {}) => fetch(base + url, { ...opts, headers: { ...headers, Connection: 'close' } });
-const post = async (url, body) => {
-  const r = await request(url, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  return { status: r.status, body: await r.json() };
-};
+const chat = async message => (await request('/api/chat', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }),
+})).json();
+const health = async () => (await request('/api/health')).json();
 const started = Date.now();
 const ok = text => console.log(`ok   ${text}  (${((Date.now() - started) / 1000).toFixed(1)} s)`);
 
-const exe = spawn(path.resolve(process.argv[2]), [], { env: { ...process.env, CLAUDIO_DATA_DIR: data }, stdio: 'ignore' });
-const exited = once(exe, 'exit');
-try {
-  const health = await waitFor('the server', async () => (await request('/api/health')).json(), 60_000);
-  assert.equal(health.tts.engine, 'windows-speech');
-  ok('server is up');
+let proc;
+async function open() {
+  proc = spawn(exe, [], {
+    env: { ...process.env, CLAUDIO_DATA_DIR: data, CLAUDIO_UPDATE_URL: `http://127.0.0.1:${github.address().port}/latest` },
+    stdio: 'ignore',
+  });
+  proc.exited = once(proc, 'exit');
+  assert.equal((await waitFor('the server', health, 60_000)).app, 'claudio');
+  await waitFor('an Edge window', async () => await powershell(`(${EDGE} | Measure-Object).Count`) !== '0', 30_000);
+}
 
+async function closeWindow() {
+  await powershell(`${EDGE} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`);
+  // 从没连上过的话要等 90 秒；半分钟内退出，说明窗口真的连上过
+  assert.equal(await Promise.race([proc.exited.then(([c]) => c), sleep(30_000).then(() => 'still running')]), 0);
+}
+
+try {
+  await open();
   assert.match(await (await request('/')).text(), /<title>Claudio<\/title>/);
   assert.ok(fs.existsSync(path.join(data, 'user', 'taste.md')));
-  ok('page is served, user files are created');
+  ok('server is up, page is served, user files are created');
 
-  await waitFor('an Edge window', async () => await powershell(`(${EDGE} | Measure-Object).Count`) !== '0', 30_000);
   // 页面加载完会注册 service worker，资料目录里就有它的文件
   await waitFor('the page to load in Edge', () => fs.readdirSync(path.join(data, 'browser'), { recursive: true })
     .some(f => /Service Worker.(ScriptCache|CacheStorage)/.test(f)), 60_000);
   ok('Edge opened the page');
 
-  const english = await post('/api/say', { text: 'Good evening, this is Claudio.' });
-  assert.equal(english.status, 200, JSON.stringify(english.body));
-  const wav = Buffer.from(await (await request(english.body.url)).arrayBuffer());
-  assert.equal(wav.subarray(0, 4).toString(), 'RIFF');
-  assert.ok(wav.length > 20_000, `only ${wav.length} bytes of speech`);
-  ok(`Windows speech works (${wav.length} bytes)`);
-
-  // 这台机器不一定装了中文语音：要么念出来，要么说清楚缺什么
-  const chinese = await post('/api/say', { text: '晚上好，这里是 Claudio。' });
-  assert.ok(chinese.body.url || /没有中文语音/.test(chinese.body.error), JSON.stringify(chinese.body));
-  ok(`Chinese speech: ${chinese.body.url ? 'works' : 'explains the missing voice'}`);
-
-  const chat = await post('/api/chat', { message: '你好' });
-  assert.match(chat.body.error ?? '', /找不到 Claude Code/);
+  assert.match((await chat('你好')).error ?? '', /找不到 Claude Code/);
   ok('a missing Claude Code is explained');
 
   // 真的网易云，海外机器可能连不上，所以只看不判
-  const song = await post('/api/chat', { message: '搜歌 晴天' });
-  console.log(`info NetEase: ${song.body.error ?? `${song.body.hits.length} hits, first: ${song.body.hits[0]?.name}`}`);
+  const song = await chat('搜歌 晴天');
+  console.log(`info NetEase: ${song.error ?? `${song.hits.length} hits, first: ${song.hits[0]?.name}`}`);
 
-  await powershell(`${EDGE} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`);
-  // 从没连上过的话要等 90 秒；半分钟内退出，说明窗口真的连上过
-  const code = await Promise.race([exited.then(([c]) => c), sleep(30_000).then(() => 'still running')]);
-  assert.equal(code, 0);
+  await waitFor('the update', async () => /999\.0\.0 已装好/.test((await health()).notice), 60_000);
+  assert.equal(sha256(fs.readFileSync(exe)), sha256(newExe));
+  ok('replaced itself while running');
+
+  await closeWindow();
   ok('quits after the window is closed');
+
+  newest = 'v0.0.1';
+  await open();
+  await waitFor('the old exe to be removed', () => !fs.existsSync(`${exe}.old`), 20_000);
+  assert.deepEqual(fs.readdirSync(path.dirname(exe)), ['Claudio.exe']);
+  assert.equal((await health()).notice, null);
+  ok('the new exe starts and removes the old one');
+
+  await closeWindow();
+  ok('quits again');
 } catch (e) {
   console.error(e);
-  console.error(`Claudio.exe ${exe.exitCode ?? exe.signalCode ?? 'is still running'}`);
+  console.error(`Claudio.exe ${proc.exitCode ?? proc.signalCode ?? 'is still running'}`);
   console.error('---- claudio.log ----');
   console.error(fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '(no log)');
-  exe.kill();
+  proc.kill();
   process.exitCode = 1;
 }
+github.closeAllConnections();
+github.close();

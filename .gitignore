@@ -4,10 +4,6 @@ state.db
 state.db-journal
 state.db-wal
 state.db-shm
-cache/tts/*.mp3
-cache/tts/*.m4a
-cache/tts/*.aiff
-cache/tts/*.wav
 .env
 .DS_Store
 

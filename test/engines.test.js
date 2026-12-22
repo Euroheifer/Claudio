@@ -159,49 +159,31 @@ test('pausing inside the YouTube picture is a pause like any other', async t => 
   await p.on('youtube', 'Y1');
 });
 
-test('talk over a YouTube song pauses it and gives it back in place', async t => {
-  const p = await open(t, [Y(1), N(1)], { voice: true });
+test('talking to the DJ leaves a YouTube or Spotify song alone', async t => {
+  const p = await open(t, [Y(1), S(1)]);
+  for (const [i, source, name] of [[0, 'youtube', 'Y1'], [1, 'spotify', 'S1']]) {
+    p.pick(i);
+    await p.on(source, name);
+    await p.send('你好');
+    await settle();
+    await p.on(source, name);
+  }
+  assert.equal(p.yt.commands.includes('pause'), false);
+  assert.equal(p.spotify.player.commands.includes('pause'), false);
+  assert.equal(p.plays().length, 2);
+});
+
+test('picking the paused YouTube song again carries on in the same player', async t => {
+  const p = await open(t, [Y(1), N(1)]);
   p.pick(0);
   await p.on('youtube', 'Y1');
   p.yt.pos = 42;
-  await p.send('你好');
-  await p.speaking();
-  await waitFor(() => String(p.sounding()) === 'audio', 'only the DJ');
-  p.yt.set(1); // 说话时又去点了画面
-  await waitFor(() => String(p.sounding()) === 'audio', 'only the DJ again');
-  p.finishTrack();
+  await p.send('暂停');
+  await settle();
+  p.pick(0);
   await p.on('youtube', 'Y1');
-  assert.equal(p.yt.pos, 42);
+  assert.equal(p.yt.pos, 0);
   assert.equal(p.yt.commands.some(c => c.startsWith('load')), false, 'not reloaded');
-  assert.equal(p.plays().length, 1);
-});
-
-test('talk over a Spotify song pauses it and gives it back at its position', async t => {
-  const p = await open(t, [S(1), N(1)], { voice: true });
-  p.pick(0);
-  await p.on('spotify', 'S1');
-  p.spotify.player.put({ ...p.spotify.player.state, position: 42_000 });
-  await settle();
-  await p.send('你好');
-  await p.speaking();
-  await waitFor(() => String(p.sounding()) === 'audio', 'only the DJ');
-  p.finishTrack();
-  await p.on('spotify', 'S1');
-  assert.ok(p.spotify.player.state.position >= 42_000);
-  assert.deepEqual(p.puts(), ['spotify:track:1'], 'resumed, not started again');
-  assert.equal(p.plays().length, 1);
-});
-
-test('talk over a song from one source can lead to a song from another', async t => {
-  const p = await open(t, [S(1), Y(1)], { voice: true });
-  p.pick(0);
-  await p.on('spotify', 'S1');
-  await p.send('你好');
-  await p.speaking();
-  p.click('#btn-next');
-  await p.on('youtube', 'Y1');
-  await settle();
-  assert.deepEqual(p.sounding(), ['youtube']);
 });
 
 test('the end of a Spotify song moves on exactly once', async t => {
@@ -497,10 +479,8 @@ test('DJ settings: saving one form leaves unsaved text in another alone', async 
   const p = await openSettings(t);
   p.$('#set-spotify-id').value = 'half-typed';
   p.$('#set-claude').value = 'C:\\claude.exe';
-  p.$('#set-fish-voice').value = 'v1';
   p.submit('#set-claude');
-  await waitFor(async () => (await p.saved()).settings.fishVoiceId === 'v1', 'saved');
-  assert.equal((await p.saved()).settings.claudeBin, 'C:\\claude.exe');
+  await waitFor(async () => (await p.saved()).settings.claudeBin === 'C:\\claude.exe', 'saved');
   assert.equal(p.$('#set-spotify-id').value, 'half-typed');
   p.$('#set-claude').value = '';
   p.submit('#set-claude');
@@ -557,7 +537,7 @@ test('the service worker leaves the API and other sites alone, and ships every s
   assert.equal(await handled('http://localhost:8080/app.js'), 'cached', 'the cache is there for when the server is not');
   context.fetch = async () => ({ ok: true, clone() {}, fresh: true });
   assert.equal((await handled('http://localhost:8080/app.js')).fresh, true, 'otherwise the newest version wins');
-  for (const url of [YT_API, SPOTIFY_SDK, 'http://localhost:8080/api/spotify/token', 'http://localhost:8080/tts/a.mp3']) {
+  for (const url of [YT_API, SPOTIFY_SDK, 'http://localhost:8080/api/spotify/token']) {
     assert.equal(handled(url), null, url);
   }
   for (const [, src] of read('index.html').matchAll(/<script[^>]+src="([^"]+)"/g)) assert.ok(context.SHELL.includes(src), src);
@@ -593,21 +573,6 @@ test('switching Spotify songs quickly and then pausing leaves silence', async t 
   assert.deepEqual(p.sounding(), []);
   p.click('#btn-play');
   await p.on('spotify', 'S3');
-});
-
-test('the DJ does not talk over a Spotify song that starts late', async t => {
-  let p;
-  p = await open(t, [S(1), S(2), S(3)], { voice: true, api: slowSpotify(() => p, 200) });
-  p.app.djReplies({ say: '听我说' });
-  p.pick(0);
-  await p.on('spotify', 'S1');
-  p.click('#btn-next');
-  await settle(30);
-  p.click('#btn-next');
-  await p.send('聊聊');
-  await p.speaking();
-  await settle(500);
-  assert.deepEqual(p.sounding(), ['audio']);
 });
 
 test('a Spotify song on repeat still moves on at its end', async t => {
@@ -695,15 +660,6 @@ test('pausing before YouTube was asked to play does not undo a later click in th
   await p.on('youtube', 'Y2');
   await settle();
   assert.equal(p.state(), 'PLAYING');
-});
-
-test('why the DJ cannot speak is said once', async t => {
-  const p = await open(t, [N(1)], { api: { 'POST /api/say': () => ({ status: 500, body: { error: '没有中文语音' } }) } });
-  await p.send('你好');
-  await waitFor(() => p.chat().includes('没有中文语音'), 'reason');
-  await p.send('在吗');
-  await settle();
-  assert.equal(count(p.chat(), /没有中文语音/g), 1);
 });
 
 test('a new queue without the current song starts from its top afterwards', async t => {

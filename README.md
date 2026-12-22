@@ -4,7 +4,7 @@
   <img src="docs/blueprint.jpg" alt="Claudio 施工图" width="720" />
 </p>
 
-个人 AI 电台：读懂你的听歌习惯 → 规划声音 → 像 DJ 那样播报。
+个人 AI 电台：读懂你的听歌习惯 → 规划声音 → 像 DJ 那样陪你聊天、选歌。
 
 施工图（截图给 Claude Code 看的那张）描述了完整意图，本仓库是它的实现。
 
@@ -15,6 +15,8 @@
 1. 先装好 [Claude Code](https://claude.com/claude-code)，在终端里运行一次 `claude` 完成登录（DJ 靠它说话、选歌）
 2. exe 没有代码签名，第一次打开 Windows 可能会拦：点「更多信息」→「仍要运行」
 3. 到 Settings 里连接音乐来源（见下）
+
+以后会自动更新：打开时在后台查 Releases 上的最新版，下载、核对校验值，再换掉自己，关掉窗口重新打开就是新版。
 
 数据、日志和你的口味语料都在 `%LOCALAPPDATA%\Claudio`（语料在里面的 `user` 文件夹）。YouTube / Spotify 的请求会跟随 Windows 的系统代理（不支持 PAC 脚本）。
 
@@ -52,7 +54,6 @@ node server.js          # npm start 也行
 依赖：
 - Node 22.13+
 - `claude` CLI（Max 订阅已登录）—— `which claude` 能找到即可
-- 语音播报：macOS 和 Windows 用系统自带的，其他系统给 `FISH_API_KEY`
 
 ## 填用户语料
 
@@ -78,10 +79,6 @@ node server.js          # npm start 也行
 | `YOUTUBE_API_KEY` / `SPOTIFY_CLIENT_ID` | — | 也可以在 Settings 里填，Settings 优先 |
 | `CLAUDE_BIN` | `claude` | claude 可执行路径 |
 | `SCHEDULER_DISABLED` | — | `=1` 关自动节律（手动 fire 仍可用） |
-| `FISH_API_KEY` | — | 给了就走 Fish Audio TTS，否则用系统自带的语音 |
-| `FISH_VOICE_ID` | — | Fish 声音 reference id |
-| `FISH_ENDPOINT` | `https://api.fish.audio/v1/tts` | |
-| `SAY_VOICE` | `Tingting` | macOS `say` 用的中文女声 |
 | `NCM_COOKIE` | — | 网易云 cookie 兜底；正常路径是 Settings 视图扫码登录，cookie 落 SQLite |
 
 ## HTTP / WS 合约
@@ -96,9 +93,8 @@ node server.js          # npm start 也行
 | GET | `/api/next` | 队列 |
 | GET | `/api/taste` | 用户语料（4 份合并） |
 | GET | `/api/plan/today` | 今日规划 |
-| WS | `/stream` | DJ 推 `chat / queue / tick / now` |
-| GET | `/api/health` | 健康检查 + 当前 TTS 引擎 |
-| POST | `/api/say` | TTS 合成 `{text}` → `{url, ...}` |
+| WS | `/stream` | DJ 推 `say（边写边显示）/ chat / queue / tick / now / notice` |
+| GET | `/api/health` | 健康检查 + 版本 |
 | POST | `/api/hook/calendar` | 外部日历事件触发即兴 |
 | GET | `/api/scheduler` | 节律状态 + 下次触发时间 |
 | POST | `/api/scheduler/fire/:name` | 手动 fire |
@@ -107,7 +103,6 @@ node server.js          # npm start 也行
 | GET | `/api/ncm/lyric/:id` | LRC 歌词 |
 | GET | `/api/ncm/stream/:id` | 音频流代理（带 Referer，支持 Range） |
 | POST | `/api/queue/resolve` | 手动喂 queue `{queries:[]}` |
-| GET | `/tts/<hash>.<ext>` | 静态：TTS 缓存音频 |
 
 ## 节律调度
 
@@ -131,9 +126,9 @@ curl -X POST -H 'Content-Type: application/json' \
 
 1. 你跟 Claudio 说话 → `POST /api/chat { message }`
 2. `router.js` 判断：是简单指令？是音乐意图（"搜歌 XX"）？还是自然语言？
-3. 自然语言走 `claude.js` → spawn `claude -p --output-format json` → 系统 prompt 由 6 片拼成（DJ 人设 / 用户语料 / 环境 / 最近播放记忆 / 当前输入 / 执行轨迹）
-4. 模型回 `{say, play[], reason, segue}` JSON
-5. `say` → `POST /api/say` → Fish 或 `say` 合成 → m4a/mp3 落 `cache/tts/` → PWA `<audio>` 自动播
+3. 自然语言走 `claude.js` → spawn `claude -p --output-format stream-json`（只带 DJ 的提示词，不载入编程工具和插件，所以快）→ 系统 prompt 由 6 片拼成（DJ 人设 / 用户语料 / 环境 / 最近播放记忆 / 当前输入 / 执行轨迹）
+4. 模型回 `{say, play[], reason}` JSON
+5. `say` 写到哪，就通过 WS 推到哪，聊天框里边写边显示
 6. `play[]` → `ncm.resolveMany` 把每条 "歌名 - 艺人" 解析成 NCM 候选 → 写 `state.prefs.queue` → WS 推 `{type:'queue', items}` → PWA 渲染
 7. PWA 点队列任意一首 → `/api/ncm/stream/:id` 流代理拉上游 → 浏览器播
 8. 与此同时 `scheduler.js` 会在 07:00 / 09:00 / 整点 自己触发同样的链路
@@ -155,12 +150,11 @@ claudio/
 ├── server.js              入口：HTTP + WS
 ├── src/
 │   ├── state.js          SQLite (messages / plays / plan / prefs)
-│   ├── claude.js         spawn claude -p，解析 {say, play[], reason, segue}
+│   ├── claude.js         spawn claude -p，解析 {say, play[], reason}
 │   ├── context.js        6 片拼 system prompt
 │   ├── router.js         cmd / music / claude 三向分流
 │   ├── scheduler.js      节律调度 + manual fire
 │   ├── guard.js          挡别的网站和局域网的请求
-│   ├── tts.js            Fish + 系统语音（macOS / Windows） + hash 缓存
 │   ├── config.js         设置（设置页 > 环境变量 > 默认）
 │   ├── paths.js          资源目录 / 数据目录
 │   └── sources/          音乐来源：index（按优先级找歌）· ncm · youtube · spotify
@@ -169,7 +163,6 @@ claudio/
 ├── desktop/               Windows exe 的启动器和打包脚本
 ├── prompts/dj-persona.md  DJ 人设
 ├── user/                  用户语料（你自己填）
-├── cache/tts/             TTS 缓存
 └── state.db               SQLite（运行时生成，已 gitignore）
 ```
 
@@ -181,7 +174,6 @@ Claudio 调用以下外部服务，使用时请自行确认你遵守它们各自
 - **NeteaseCloudMusicApi**（非官方第三方包）—— 间接调用网易云音乐 API，仅供个人非商业使用
 - **YouTube Data API / IFrame 播放器**（可选）—— 自带 API key，遵守 YouTube 服务条款
 - **Spotify Web API / Web Playback SDK**（可选）—— 自带 Client ID，需要 Premium，仅限个人非商业使用
-- **Fish Audio**（可选 TTS）—— 自带 API key
 
 界面字体 Chakra Petch、Mr Dafoe 随仓库分发（`public/fonts/`，SIL OFL 1.1），不依赖在线字体服务。
 
@@ -200,14 +192,9 @@ Claudio 调用以下外部服务，使用时请自行确认你遵守它们各自
 
 如果是 headless 部署（没 PWA 入口），用 `NCM_COOKIE` 环境变量兜底。
 
-## 切引擎
+## 关掉自动节律
 
 ```bash
-# 切到 Fish Audio
-export FISH_API_KEY=xxx
-export FISH_VOICE_ID=<voice-uuid>     # 可选
-node server.js
-
-# 关掉自动节律（开发时不想被打扰）
+# 开发时不想被打扰
 SCHEDULER_DISABLED=1 node server.js
 ```

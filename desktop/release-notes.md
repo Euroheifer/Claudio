@@ -10,9 +10,10 @@ Claudio 的 Windows 版：双击就能用，不用装 Node。
 ## 有什么
 - 音乐来源：网易云、YouTube（自己的 API key）、Spotify（需要 Premium 和自己的 Client ID），可以排优先级，在同一个队列里连着放
 - synthwave / 磨砂玻璃界面
-- 没有 Fish Audio key 时用 Windows 自带的中文语音
+- DJ 用文字聊天，边想边写
+- 自动更新：有新版本时在后台装好，下次打开就能用（从 0.2.0 开始）
 
 ## 已知情况
-- 每个版本发布前都会在 Windows 上自动试跑启动、语音和退出；真实账号的播放没有自动测试
+- 每个版本发布前都会在 Windows 上自动试跑启动、更新和退出；真实账号的播放没有自动测试
 - 请求会跟随 Windows 系统代理，但不支持 PAC 脚本
 - 数据和日志在 `%LOCALAPPDATA%\Claudio`

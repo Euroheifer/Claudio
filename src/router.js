@@ -22,7 +22,8 @@ const MUSIC_PREFIXES = [
 const SOURCE_PREFIX = /^(网易云|youtube|油管|spotify)\s*[:：]\s*/i;
 const SOURCE_ALIAS = { 网易云: 'ncm', youtube: 'youtube', 油管: 'youtube', spotify: 'spotify' };
 
-export async function route(message, ctx = {}) {
+// onSay：DJ 边写边回报，开始想的时候先来一次空的
+export async function route(message, { onSay } = {}) {
   const text = String(message ?? '').trim();
   if (!text) return { kind: 'noop' };
 
@@ -44,7 +45,8 @@ export async function route(message, ctx = {}) {
     }
   }
 
-  const system = buildSystemPrompt({ input: text, ...ctx });
-  const result = await askClaude({ prompt: text, system });
+  onSay?.('');
+  const system = buildSystemPrompt({ input: text });
+  const result = await askClaude({ prompt: text, system, onSay });
   return { kind: 'claude', ...result };
 }

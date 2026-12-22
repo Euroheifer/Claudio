@@ -21,7 +21,6 @@ export const TICKS = {
   "say": "一段早安开场（≤2句）",
   "play": ["开场推荐 3-5 首，每首 \"歌名 - 艺人\""],
   "reason": "为什么这样开场",
-  "segue": "通向 09:00 早间的过渡线索",
   "plan": {
     "morning":   "07-12 段的氛围与方向",
     "noon":      "12-14 段的氛围与方向",
@@ -35,13 +34,13 @@ export const TICKS = {
     schedule: { kind: 'daily', hour: 9, minute: 0 },
     prompt:
 `现在是 09:00 早间。读用户语料和今天的 plan，给一段不啰嗦的早间开场和几首接下来要播的歌。
-回 JSON: {say, play[], reason, segue}`,
+回 JSON: {say, play[], reason}`,
   },
   'mood-check': {
     schedule: { kind: 'hourly' },
     prompt:
 `整点情绪检查。看最近播放历史 + 当前时段，判断接下来 60 分钟氛围要不要变。
-若维持就 play 留空只回 say/reason。回 JSON: {say, play[], reason, segue}`,
+若维持就 play 留空只回 say/reason。回 JSON: {say, play[], reason}`,
   },
   'calendar-hook': {
     schedule: { kind: 'manual' }, // 只能通过 calendarHook(event) 触发
@@ -180,20 +179,20 @@ export function listTicks() {
   return Object.keys(TICKS);
 }
 
-// 外部日历事件触发即兴播报
+// 外部日历事件触发 DJ 即兴
 // event: { title, starts_at?, minutes_until?, location?, kind?, ...任何额外字段 }
 export async function calendarHook(event) {
   const prompt =
 `用户的日历事件即将发生：
 ${JSON.stringify(event, null, 2)}
 
-请根据这个事件的性质调整播报：
+请根据这个事件的性质调整：
 - 若是会议/工作开始：放低能量、可以提个温和提示（"还有 X 分钟…"）
 - 若是出门/通勤：换适合在外的节奏
 - 若是吃饭/休息：放松一点
 - 若是睡前：转向 ambient / 慢节奏
 
-回 JSON: {say, play[], reason, segue}`;
+回 JSON: {say, play[], reason}`;
 
   return fire('calendar-hook', { prompt, env: { calendarEvent: event } });
 }

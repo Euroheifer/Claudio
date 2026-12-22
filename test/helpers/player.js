@@ -217,7 +217,6 @@ export async function openPlayer(t, app, { next, api = {}, sdk = {} } = {}) {
     visibleText: s => ($(s).closest('[hidden]') ? '' : $(s).textContent),
     queueText: () => $('#queue').textContent,
     finishTrack() { halt(audio); audio.dispatchEvent(new window.Event('ended')); },
-    speaking: () => waitFor(() => sounding.has(audio) && audio.src.includes('/tts/'), 'DJ to speak'),
     state: () => $('#player-state').textContent,
     failLoading: () => fail(audio),
     // 发一条消息并等到 HTTP 响应处理完

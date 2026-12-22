@@ -11,14 +11,31 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+// 和真的一样吐 stream-json：先一段段地写，最后一条 result。
+// refuses.json 里的选项它不认识（旧版 claude）；hold 文件在的时候，写到一半停住
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
+const file = f => path.join(__dirname, f);
+const read = (f, or) => { try { return fs.readFileSync(file(f), 'utf8'); } catch { return or; } };
 const args = process.argv.slice(2);
-fs.writeFileSync(path.join(__dirname, 'last-system.txt'), args[args.indexOf('--append-system-prompt') + 1]);
-process.stdin.resume().on('end', () => {
-  const reply = fs.readFileSync(path.join(__dirname, 'reply.json'), 'utf8');
-  console.log(JSON.stringify({ result: reply }));
+fs.appendFileSync(file('calls.jsonl'), JSON.stringify(args) + '\\n');
+for (const flag of JSON.parse(read('refuses.json', '[]'))) {
+  if (args.includes(flag)) { console.error("error: unknown option '" + flag + "'"); process.exit(1); }
+}
+fs.copyFileSync(args[args.indexOf('--system-prompt-file') + 1], file('last-system.txt'));
+const line = o => console.log(JSON.stringify(o));
+process.stdin.resume().on('end', async () => {
+  const failure = read('failure.txt', '');
+  if (failure) { line({ type: 'result', is_error: true, result: failure }); process.exitCode = 1; return; }
+  const reply = read('reply.json');
+  line({ type: 'system', subtype: 'init' });
+  const half = Math.ceil(reply.length / 2);
+  for (const text of [reply.slice(0, half), reply.slice(half)]) {
+    line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+    while (fs.existsSync(file('hold'))) await new Promise(r => setTimeout(r, 10));
+  }
+  line({ type: 'result', is_error: false, result: reply });
 });
 `;
 
@@ -68,8 +85,7 @@ async function freePort() {
 // t: node:test 的 TestContext，结束时自动清理。
 // onAudio(req, res): 冒充网易云 CDN。
 // qrDown: true 时拿不到登录二维码。
-// voice: true 时接一个假的 Fish TTS，DJ 能出声。
-export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), voice = false, qrDown = false } = {}) {
+export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), qrDown = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-test-'));
   for (const f of ['server.js', 'package.json', 'src', 'public', 'prompts', 'user']) {
     fs.cpSync(path.join(REPO, f), path.join(dir, f), { recursive: true });
@@ -93,9 +109,7 @@ export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), voice =
 
   const port = await freePort();
   const env = { ...process.env, PORT: port, TZ: 'Asia/Singapore', SCHEDULER_DISABLED: '1', CLAUDE_BIN: path.join(ext, 'claude') };
-  delete env.FISH_API_KEY;
   delete env.NCM_COOKIE;
-  if (voice) Object.assign(env, { FISH_API_KEY: 'test', FISH_ENDPOINT: `http://127.0.0.1:${cdn.address().port}/tts` });
   const proc = spawn(process.execPath,
     ['--import', pathToFileURL(path.join(ext, 'clock.mjs')).href, 'server.js'],
     { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -128,7 +142,11 @@ export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), voice =
     })).json(),
     setNow: iso => fs.writeFileSync(path.join(ext, 'now.txt'), iso),
     djReplies: obj => fs.writeFileSync(path.join(ext, 'reply.json'),
-      JSON.stringify({ say: '', play: [], reason: '', segue: '', ...obj })),
+      JSON.stringify({ say: '', play: [], reason: '', ...obj })),
+    djFails: text => fs.writeFileSync(path.join(ext, 'failure.txt'), text),
+    djRefuses: flags => fs.writeFileSync(path.join(ext, 'refuses.json'), JSON.stringify(flags)),
+    holdDj: on => (on ? fs.writeFileSync(path.join(ext, 'hold'), '') : fs.rmSync(path.join(ext, 'hold'))),
+    djCalls: () => fs.readFileSync(path.join(ext, 'calls.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)),
     lastSystemPrompt: () => fs.readFileSync(path.join(ext, 'last-system.txt'), 'utf8'),
   };
   app.djReplies({ say: '你好' });
