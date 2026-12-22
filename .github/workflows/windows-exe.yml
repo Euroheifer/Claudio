@@ -1,0 +1,86 @@
+# 改动代码开 PR 时：跑测试、打包、在真的 Windows 上试跑
+# 在 Actions 页面手动运行时：同样的检查都过了，再发布到 Releases
+name: Windows exe
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，比如 0.1.1（留空就用 package.json 里的）'
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-exe-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Decide the version
+        id: version
+        shell: bash
+        env:
+          WANTED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASING: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          v="${WANTED#v}"
+          if [ -n "$v" ]; then
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::版本号要写成 0.1.1 这样"; exit 1; }
+            npm version --no-git-tag-version --allow-same-version "$v"
+          fi
+          v="$(node -p "require('./package.json').version")"
+          if [ "$RELEASING" = true ] && gh release view "v$v" > /dev/null 2>&1; then
+            echo "::error::v$v 已经发布过了，重新运行时填一个更大的版本号"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - run: npm run build:exe
+      - name: Try it on this Windows
+        run: node desktop/smoke.js dist/Claudio.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Claudio
+          path: dist/Claudio.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: Claudio }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          { cat desktop/release-notes.md; echo; echo "SHA-256：\`$(sha256sum Claudio.exe | cut -d' ' -f1)\`"; } > notes.md
+          gh release create "$TAG" Claudio.exe --target "$GITHUB_SHA" --title "Claudio $TAG（Windows）" --notes-file notes.md
