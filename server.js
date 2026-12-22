@@ -110,6 +110,16 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, app: 'claudio', version: pkg.version, uptime: process.uptime(), notice });
 });
 
+// ---- 更新：只有 exe 会更新自己，从源码运行时没有 updater ----
+const updateStatus = () => updater?.status() ?? { phase: 'unsupported' };
+app.get('/api/update', (_req, res) => {
+  res.json(updateStatus());
+});
+app.post('/api/update', (_req, res) => {
+  updater?.check(); // 要下载几十 MB，不等它；进度用 GET 看
+  res.json(updateStatus());
+});
+
 // ---- 设置 / 音乐来源 ----
 app.get('/api/settings', (_req, res) => {
   res.json({ settings: config.view(), ready: sources.active().map(s => s.id) });
@@ -288,6 +298,7 @@ app.post('/api/hook/calendar', async (req, res) => {
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/stream', verifyClient: ({ req }) => allowed(req) });
 const clients = new Set();
+let updater = null; // 桌面启动器给的 { check, status }
 let notice = null; // 桌面版要告诉用户的话（新版本装好了）；后开的窗口也要看到
 
 wss.on('connection', ws => {
@@ -354,4 +365,6 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 // 桌面版启动器（desktop/launcher.js）靠它们知道窗口还在不在、怎么收尾
-export { server, clients, shutdown, setNotice };
+const setUpdater = u => { updater = u; };
+
+export { server, clients, shutdown, setNotice, setUpdater };

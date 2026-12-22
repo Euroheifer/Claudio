@@ -324,6 +324,9 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bord
 :is(.row, .field) button, .btn { padding: 11px 22px; border: 0; border-radius: 999px; font: 600 15px/1.2 var(--ui); color: #fff; text-decoration: none; background: linear-gradient(100deg, #7440e8, #b62fd0 55%, #d92d8b); }
 :is(.row, .field) button:hover, .btn:hover { filter: brightness(1.12); }
 .row button:disabled { opacity: .5; cursor: progress; }
+#update { align-items: center; }
+#update button { flex: none; }
+#update p { margin: 0; overflow-wrap: anywhere; }
 #ncm-logout-btn, :is(.row, .field) button.ghost { background: rgba(255, 214, 246, .14); }
 
 /* 来源列表：开关 · 状态 · 上移下移 */

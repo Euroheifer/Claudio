@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { idleWatch } from '../desktop/idle.js';
-import { isNewer, update } from '../desktop/update.js';
+import { isNewer, keepUpdated, update } from '../desktop/update.js';
 
 const NEW = Buffer.from('MZ the new version '.repeat(20_000));
 const sha = createHash('sha256').update(NEW).digest('hex');
@@ -103,6 +103,38 @@ test('when the exe cannot be replaced it stays, and the user is told where to do
   await assert.rejects(u.run());
   assert.equal(fs.readFileSync(u.exe, 'utf8'), 'old');
   assert.match(u.said[0], /手动下载/);
+});
+
+test('checking by hand says what happened: installed, still installed, nothing new, failed', async t => {
+  const u = await setup(t);
+  const start = (opts = {}) => keepUpdated({
+    exe: u.exe, dir: path.join(u.root, 'update'), current: '0.2.0', latest: u.latest, notify() {}, onInstalled() { installs++; }, ...opts,
+  });
+  let installs = 0;
+  const seen = new Set();
+  const updater = start();
+  assert.deepEqual(updater.status(), { phase: 'checking' });
+  const first = updater.check();
+  assert.equal(updater.check(), first); // 连点几下也只查一次
+  const watch = setInterval(() => seen.add(updater.status().phase), 0);
+  await first;
+  clearInterval(watch);
+  assert.ok(seen.has('downloading'));
+  assert.deepEqual(updater.status(), { phase: 'installed', version: '0.3.0' });
+
+  await updater.check(); // 还没重开，再查一次不会重新下载，也不会说「已经是最新」
+  assert.deepEqual(updater.status(), { phase: 'installed', version: '0.3.0' });
+  assert.equal(installs, 1);
+  assert.equal(u.ranges.length, 1);
+
+  const fresh = start({ current: '0.3.0' });
+  await fresh.check();
+  assert.deepEqual(fresh.status(), { phase: 'latest' });
+
+  const offline = start({ latest: 'http://127.0.0.1:1/latest' });
+  await offline.check();
+  assert.equal(offline.status().phase, 'failed');
+  assert.match(offline.status().error, /没查到更新信息/);
 });
 
 test('after an update the program quits soon after its window closes', () => {

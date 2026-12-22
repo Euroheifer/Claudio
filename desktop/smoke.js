@@ -54,6 +54,14 @@ const chat = async message => (await request('/api/chat', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }),
 })).json();
 const health = async () => (await request('/api/health')).json();
+// 相当于点「检查更新」，等到有结果
+const checkUpdate = async () => {
+  await request('/api/update', { method: 'POST' });
+  return waitFor('the update check', async () => {
+    const s = await (await request('/api/update')).json();
+    return !['checking', 'downloading'].includes(s.phase) && s;
+  }, 60_000);
+};
 const started = Date.now();
 const ok = text => console.log(`ok   ${text}  (${((Date.now() - started) / 1000).toFixed(1)} s)`);
 
@@ -95,6 +103,8 @@ try {
   await waitFor('the update', async () => /999\.0\.0 已装好/.test((await health()).notice), 60_000);
   assert.equal(sha256(fs.readFileSync(exe)), sha256(newExe));
   ok('replaced itself while running');
+  assert.deepEqual(await checkUpdate(), { phase: 'installed', version: '999.0.0' });
+  ok('checking by hand says the new version is waiting');
 
   await closeWindow();
   ok('quits after the window is closed');
@@ -105,6 +115,8 @@ try {
   assert.deepEqual(fs.readdirSync(path.dirname(exe)), ['Claudio.exe']);
   assert.equal((await health()).notice, null);
   ok('the new exe starts and removes the old one');
+  assert.deepEqual(await checkUpdate(), { phase: 'latest' });
+  ok('checking by hand says it is up to date');
 
   await closeWindow();
   ok('quits again');

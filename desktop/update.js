@@ -18,15 +18,15 @@ export function isNewer(candidate, current) {
   return i >= 0 && a[i] > b[i];
 }
 
-async function get(url, headers = {}) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'Claudio', ...headers } });
+async function get(url, headers = {}, signal) {
+  const res = await fetch(url, { signal, headers: { 'User-Agent': 'Claudio', ...headers } });
   if (!res.ok && res.status !== 416) throw new Error(`${new URL(url).host} ${res.status}`);
   return res;
 }
 
 // → { version, url, sha256 }，没有更新的就返回 null
 export async function findUpdate(current, latest = LATEST) {
-  const release = await (await get(latest, { Accept: 'application/vnd.github+json' })).json();
+  const release = await (await get(latest, { Accept: 'application/vnd.github+json' }, AbortSignal.timeout(20_000))).json();
   if (!isNewer(release.tag_name ?? '', current)) return null;
   const asset = release.assets?.find(a => a.name === ASSET);
   // GitHub 会给每个附件算 digest；打包流程也把它写进了说明里
@@ -49,7 +49,7 @@ async function hashOf(file) {
 }
 
 // 下到一半关掉了，下次接着下
-export async function download({ url, sha256 }, dir) {
+export async function download({ url, sha256 }, dir, onPercent = () => {}) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${sha256}.part`);
   for (const f of fs.readdirSync(dir)) if (path.join(dir, f) !== file) fs.rmSync(path.join(dir, f), { force: true });
@@ -59,8 +59,14 @@ export async function download({ url, sha256 }, dir) {
   if (res.status !== 416) { // 416 = 已经下完了
     const out = fs.createWriteStream(file, { flags: res.status === 206 ? 'a' : 'w' });
     await once(out, 'open');
+    let done = res.status === 206 ? have : 0;
+    const total = done + Number(res.headers.get('content-length'));
     try {
-      for await (const chunk of res.body) if (!out.write(chunk)) await once(out, 'drain');
+      for await (const chunk of res.body) {
+        if (!out.write(chunk)) await once(out, 'drain');
+        done += chunk.length;
+        if (total) onPercent(Math.min(100, Math.floor(done / total * 100)));
+      }
     } finally {
       out.end();
       await once(out, 'close');
@@ -98,16 +104,18 @@ export function removeOldExe(exe) {
 }
 
 // → 换好的版本号，没有更新就是 null。notify：要告诉用户的话
-export async function update({ exe, dir, current, latest, notify }) {
+export async function update({ exe, dir, current, latest, notify, onDownload = () => {} }) {
   removeOldExe(exe);
   const found = await findUpdate(current, latest);
   if (!found) return null;
   console.log(`[update] ${current} -> ${found.version}, downloading`);
-  const file = await download(found, dir);
+  onDownload(found.version, 0);
+  const file = await download(found, dir, percent => onDownload(found.version, percent));
   try {
     replaceExe(exe, file);
   } catch (e) {
-    notify(`有新版本 ${found.version}，但没法替换 ${exe}（${e.code ?? e.message}）。请到 ${DOWNLOAD_PAGE} 手动下载`);
+    e.forUser = `有新版本 ${found.version}，但没法替换 ${exe}（${e.code ?? e.message}）。请到 ${DOWNLOAD_PAGE} 手动下载`;
+    notify(e.forUser);
     throw e;
   }
   fs.rmSync(file, { force: true });
@@ -116,23 +124,33 @@ export async function update({ exe, dir, current, latest, notify }) {
   return found.version;
 }
 
-// 启动时查一次，之后每 6 小时一次。查不到、下不动都不打扰用户，记在日志里，下次再试
+// 启动时查一次，之后每 6 小时一次，设置页的按钮随时可以再查。
+// 自己查的时候失败了不打扰用户，记在日志里，下次再试；status() 给设置页看
 export function keepUpdated({ onInstalled, current, ...opts }, everyMs = 6 * 3600_000) {
-  let busy = false;
-  const check = async () => {
-    if (busy) return;
-    busy = true;
+  let installed = null;
+  let status = { phase: 'checking' };
+  let running = null;
+  const run = async () => {
+    status = { phase: 'checking' };
     try {
-      const version = await update({ ...opts, current });
+      const version = await update({
+        ...opts, current: installed ?? current,
+        onDownload: (version, percent) => { status = { phase: 'downloading', version, percent }; },
+      });
       if (version) {
-        current = version;
+        installed = version;
         onInstalled();
       }
+      status = installed ? { phase: 'installed', version: installed } : { phase: 'latest' };
     } catch (e) {
-      console.error(`[update] ${e.message}${e.cause ? ` (${e.cause.code ?? e.cause.message})` : ''}`);
+      const cause = e.cause ? ` (${e.cause.code ?? e.cause.message})` : '';
+      console.error(`[update] ${e.message}${cause}`);
+      const what = status.phase === 'downloading' ? `新版本 ${status.version} 没下载完` : '没查到更新信息';
+      status = { phase: 'failed', error: e.forUser ?? `${what}：${e.message}${cause}` };
     }
-    busy = false;
   };
+  const check = () => running ??= run().finally(() => { running = null; });
   setInterval(check, everyMs).unref();
-  return check();
+  check();
+  return { check, status: () => status };
 }

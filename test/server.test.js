@@ -152,3 +152,8 @@ test('health tells which version is running', async t => {
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal((await app.get('/api/health')).version, version);
 });
+
+test('only the exe can update itself, so from source there is nothing to check', async t => {
+  const app = await startApp(t);
+  assert.deepEqual(await app.get('/api/update'), { phase: 'unsupported' });
+});
