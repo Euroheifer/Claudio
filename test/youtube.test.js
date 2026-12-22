@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
-import { startApp } from './helpers/app.js';
+import { startApp, waitFor } from './helpers/app.js';
 
 const KEY = 'AIza-very-secret-1234';
 
@@ -192,4 +192,29 @@ test('youtube: can be asked for by name', async t => {
   const r = await yt.app.post('/api/chat', { message: '来一首 youtube: Yellow' });
   assert.deepEqual([r.query, r.autoplay, r.hits[0].id], ['Yellow', true, 'youtube:aaa']);
   assert.equal(yt.calls[0].params.q, 'Yellow');
+});
+
+test('youtube: a DJ pick that names it is looked up only there, and the DJ remembers naming it', async t => {
+  const yt = await startYouTube(t, { videos: [video('aaa', '小星星', '汪苏泷')], sources: ['ncm', 'youtube'] });
+  yt.app.djReplies({ say: '好', play: ['youtube: 小星星 - 汪苏泷', '晴天 - 周杰伦'] });
+  const r = await yt.app.post('/api/chat', { message: '在youtube上帮我找汪苏泷的歌' });
+  assert.deepEqual(r.play, ['小星星 - 汪苏泷', '晴天 - 周杰伦']);
+  const queue = await waitFor(async () => {
+    const q = await yt.app.get('/api/next');
+    return q.length && q;
+  }, 'queue');
+  assert.deepEqual(queue.map(x => [x.source, x.query]), [['youtube', '小星星 - 汪苏泷'], ['ncm', '晴天 - 周杰伦']]);
+  assert.deepEqual(yt.calls.filter(c => c.method === 'search').map(c => c.params.q), ['小星星 - 汪苏泷']);
+  await yt.app.post('/api/chat', { message: '再来几首' });
+  assert.match(yt.app.lastSystemPrompt(), /推荐：youtube: 小星星 - 汪苏泷、晴天 - 周杰伦/);
+});
+
+test('youtube: a pick that names it does not fall back to another source', async t => {
+  const yt = await startYouTube(t, { sources: ['ncm', 'youtube'] });
+  const resolve = async q => (await yt.app.post('/api/queue/resolve', { queries: [q] })).items[0];
+  assert.deepEqual(await resolve('youtube: Yellow'), { query: 'Yellow', status: 'no-match' });
+  yt.fail.search = { status: 503, body: 'oops' };
+  const item = await resolve('youtube: Clocks');
+  assert.equal(item.status, 'error');
+  assert.match(item.error, /YouTube.*503/);
 });

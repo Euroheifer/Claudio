@@ -125,23 +125,24 @@ export const FAKE_SDK = {
 };
 
 // next: 顶替 /api/next 的队列（YouTube / Spotify 的歌不用真去搜）
-// api: { 'PUT /api/spotify/play': body => ({ status, body }) } 顶替服务端接口
+// api: { 'PUT /api/spotify/play': (body, 查询参数) => ({ status, body }) } 顶替服务端接口
 // sdk: 脚本地址 → false 表示加载不了
 export async function openPlayer(t, app, { next, api = {}, sdk = {} } = {}) {
-  const dom = new JSDOM(read('index.html'), { url: app.base + '/', runScripts: 'outside-only' });
+  const dom = new JSDOM(read('index.html'), { url: app.base + '/', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   const { document } = window;
   t.after(() => window.close());
 
   window.AbortSignal = AbortSignal; // Node 的 fetch 不认 jsdom 的
+  window.matchMedia = () => ({ matches: true }); // 当作用户关了动画：歌词直接跳到位
   const requests = [];
   window.fetch = async (u, o) => {
-    const { pathname } = new URL(u, app.base);
+    const { pathname, searchParams } = new URL(u, app.base);
     const body = typeof o?.body === 'string' ? JSON.parse(o.body) : undefined;
     requests.push({ path: pathname, body });
     const fake = api[`${o?.method ?? 'GET'} ${pathname}`] ?? (pathname === '/api/next' && next && (() => ({ body: next })));
     if (!fake) return fetch(new URL(u, app.base), o);
-    const out = await fake(body);
+    const out = await fake(body, searchParams);
     return Response.json(out.body ?? {}, { status: out.status ?? 200 });
   };
   // 页面插入 <script src> 时，像浏览器一样过一会儿才执行（或者报加载失败）

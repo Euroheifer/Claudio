@@ -80,12 +80,14 @@ test('requesting a song already in the queue does not duplicate it', async t => 
   assert.deepEqual((await app.get('/api/next')).map(s => s.name), ['A', 'B']);
 });
 
-test('searching leaves the queue alone', async t => {
+test('searching adds to the end of the queue, each song once', async t => {
   const app = await startApp(t);
   await app.post('/api/queue/resolve', { queries: ['A'] });
   const r = await app.post('/api/chat', { message: '搜歌 X' });
   assert.equal(r.hits[0].name, 'X');
-  assert.deepEqual((await app.get('/api/next')).map(s => s.name), ['A']);
+  await app.post('/api/chat', { message: '搜歌 X' });
+  await app.post('/api/chat', { message: '搜歌 nohit' });
+  assert.deepEqual((await app.get('/api/next')).map(s => s.name), ['A', 'X']);
 });
 
 test('SIGTERM stops the server while a player is connected', async t => {

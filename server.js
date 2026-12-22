@@ -15,6 +15,7 @@ import { readUserCorpus } from './src/context.js';
 import * as scheduler from './src/scheduler.js';
 import * as config from './src/config.js';
 import { allowed, isLocal } from './src/guard.js';
+import { lyricsFor } from './src/lyrics.js';
 import * as sources from './src/sources/index.js';
 import * as ncm from './src/sources/ncm.js';
 import { localDay } from './src/time.js';
@@ -48,6 +49,11 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '256kb' }));
 app.use(express.static(path.join(APP_ROOT, 'public'), { extensions: ['html'] }));
 
+// 给界面看的歌单不带「youtube:」；找歌和 DJ 的记忆用原样的
+const forDisplay = result => (Array.isArray(result?.play)
+  ? { ...result, play: result.play.map(p => sources.parseQuery(p).query) }
+  : result);
+
 app.post('/api/chat', async (req, res) => {
   const { message } = req.body ?? {};
   if (!message) return res.status(400).json({ error: 'message required' });
@@ -61,10 +67,13 @@ app.post('/api/chat', async (req, res) => {
     if (result.kind === 'music' && result.autoplay && result.hits.length) {
       result.queue = enqueueNext(result.query, result.hits[0]);
       result.playId = result.hits[0].id;
+    } else if (result.kind === 'music' && result.hits.length) {
+      result.queue = enqueueLast(result.query, result.hits);
     }
     state.addMessage('assistant', JSON.stringify(result));
-    broadcast({ type: 'chat', result });
-    res.json(result);
+    const shown = forDisplay(result);
+    broadcast({ type: 'chat', result: shown });
+    res.json(shown);
     if (result.kind === 'claude' && Array.isArray(result.play) && result.play.length) {
       resolveAndBroadcastQueue(result.play);
     }
@@ -247,9 +256,16 @@ app.get('/api/ncm/stream/:id', async (req, res) => {
   });
 });
 
-app.get('/api/ncm/lyric/:id', async (req, res) => {
-  try { res.json(await ncm.lyric(req.params.id)); }
-  catch (e) { res.status(500).json({ error: e.message }); }
+// 正在放的歌的歌词：{ synced, lines }，没有就是空的 lines
+app.get('/api/lyrics', async (req, res) => {
+  const { source, id, name = '', artist = [], duration } = req.query;
+  if (!['ncm', 'spotify'].includes(source) || !id) return res.status(400).json({ error: 'source (ncm / spotify) and id required' });
+  try {
+    res.json(await lyricsFor({ source, id: String(id), name: String(name), artists: [artist].flat().map(String), duration: Number(duration) || 0 }));
+  } catch (e) {
+    console.error(`[lyrics] ${id}: ${e.message}`);
+    res.status(502).json({ error: e.message });
+  }
 });
 
 // 手动解析 + 广播队列（既是调试入口，也允许外部直接喂 queue）
@@ -320,7 +336,7 @@ function setNotice(text) {
 }
 
 scheduler.start({ onTick: async ev => {
-  broadcast({ type: 'tick', ev });
+  broadcast({ type: 'tick', ev: { ...ev, result: forDisplay(ev.result) } });
   if (ev.result?.play?.length) {
     resolveAndBroadcastQueue(ev.result.play);
   }
@@ -333,6 +349,15 @@ function enqueueNext(query, song) {
   const currentId = state.getPref('now_playing')?.id;
   const at = queue.findIndex(s => s.id === currentId) + 1; // 没在播 → 0，插最前
   const next = queue.toSpliced(at, 0, { query, ...song, status: 'matched' });
+  state.setPref('queue', next);
+  return next;
+}
+
+// 搜到的歌接在队列末尾，不打断正在放的
+function enqueueLast(query, songs) {
+  const queue = state.getPref('queue') ?? [];
+  const fresh = songs.filter(song => !queue.some(s => s.id === song.id));
+  const next = [...queue, ...fresh.map(song => ({ query, ...song, status: 'matched' }))];
   state.setPref('queue', next);
   return next;
 }

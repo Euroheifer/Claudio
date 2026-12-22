@@ -172,6 +172,7 @@ function renderResult(result) {
     el.innerHTML = `
       <div>🎵 搜索 <b>${escape(result.query)}</b></div>
       ${hits ? `<ol class="play">${hits}</ol>` : `<div>${outcome}</div>`}
+      ${hits && !result.playId ? '<div class="reason">已加到播放列表末尾</div>' : ''}
     `;
   } else if (result.kind === 'claude') {
     const say = escape(result.say || '(无)');
@@ -184,7 +185,9 @@ function renderResult(result) {
     `;
   } else if (result.error) {
     el.classList.replace('dj', 'sys');
-    el.textContent = `error: ${result.error}`;
+    const steps = result.error.includes('\n'); // 分步骤的说明，命令要单独成行
+    el.classList.toggle('steps', steps);
+    el.textContent = steps ? result.error : `error: ${result.error}`;
   } else {
     el.textContent = JSON.stringify(result);
   }
@@ -195,8 +198,8 @@ function renderResult(result) {
   else log.appendChild(el);
   log.scrollTop = log.scrollHeight;
 
+  if (result.kind === 'music' && result.queue) renderQueue(result.queue);
   if (result.kind === 'music' && result.playId) {
-    renderQueue(result.queue);
     if (!_speaker) return;
     _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
@@ -389,6 +392,7 @@ function startQueue() {
 function goIdle() {
   _lastId = null;
   _source = null;
+  loadLyrics(null);
   _wantsSound = false;
   for (const e of ENGINES) e.stop();
   showScreen(false);
@@ -481,6 +485,7 @@ function loadQueueIdx(idx) {
   showScreen(sourceOf(item) === 'youtube'); // 先露出画面，再开始放
   _engine.load(item);
   renderNow({ ...item, title: item.name, artist: (item.artists || []).join(' / ') });
+  loadLyrics(item);
   renderTime();
   markCurrentInQueue();
 }
@@ -532,6 +537,7 @@ onEngine('blocked', () => {
 });
 
 onEngine('time', renderTime);
+onEngine('time', () => followLyrics());
 
 // ---- 进度 ----
 function songDuration() {
@@ -555,6 +561,7 @@ function seekTo(sec) {
   if (!_source || !dur) return;
   _engine.seek(Math.max(0, Math.min(dur, sec)));
   renderTime();
+  followLyrics(); // 暂停着也要跟过去
 }
 
 $('#progress-bar').addEventListener('click', e => {
@@ -567,6 +574,128 @@ $('#progress-bar').addEventListener('keydown', e => {
   e.preventDefault();
   seekTo(_engine.position + by);
 });
+
+// ---- 歌词：和队列共用一张卡，两个按钮切换 ----
+// 有歌词就默认显示歌词；YouTube 有画面，和找不到歌词的歌一样只显示队列
+let _lyrics = null;        // { track, synced, lines }；lines 是 null 表示还在找
+let _wantsLyrics = localStorage.getItem('panel') !== 'queue';
+let _lyricLine = -1;       // 唱到第几句
+let _lyricCentred = false; // 这句已经带到中间了
+let _lyricsHeldUntil = 0;  // 用户自己在翻歌词，先别拽回去
+
+function showPanel() {
+  const tab = $('#show-lyrics');
+  // 还在找的时候保持原样，免得没有歌词的歌闪一下
+  if (!_lyrics) tab.hidden = true;
+  else if (_lyrics.lines) tab.hidden = false;
+  const lyrics = !tab.hidden && _wantsLyrics;
+  tab.setAttribute('aria-pressed', lyrics);
+  $('#show-queue').setAttribute('aria-pressed', !lyrics);
+  $('#show-queue').disabled = tab.hidden; // 只有队列时没什么可切的，就是个标题
+  $('#lyrics').hidden = !lyrics;
+  $('#queue').hidden = lyrics;
+  if (lyrics) centreLyrics();
+  else showCurrentInQueue();
+}
+
+for (const [id, wants] of [['#show-queue', false], ['#show-lyrics', true]]) {
+  $(id).addEventListener('click', () => {
+    _wantsLyrics = wants;
+    localStorage.setItem('panel', wants ? 'lyrics' : 'queue');
+    showPanel();
+  });
+}
+
+async function loadLyrics(track) {
+  if (track && _lyrics?.track.id === track.id) return;
+  const mine = _lyrics = track && sourceOf(track) !== 'youtube' ? { track, lines: null } : null;
+  renderLyrics();
+  if (!mine) return;
+  const query = new URLSearchParams({ source: sourceOf(track), id: track.id, name: track.name, duration: track.duration ?? 0 });
+  for (const a of track.artists ?? []) query.append('artist', a);
+  const found = await fetch(`/api/lyrics?${query}`, { signal: AbortSignal.timeout(20_000) })
+    .then(r => (r.ok ? r.json() : null)).catch(() => null);
+  if (_lyrics !== mine) return; // 已经换歌了
+  if (found?.lines.length) Object.assign(mine, found);
+  else _lyrics = null; // 没查成也算没有，下次放到这首再查
+  renderLyrics();
+}
+
+function renderLyrics() {
+  const box = $('#lyrics');
+  const { synced = false, lines } = _lyrics ?? {};
+  _lyricLine = -1;
+  box.replaceChildren(...(lines ?? [{ text: '正在找歌词…' }]).map(({ t, text, translation }) => {
+    const line = document.createElement(synced ? 'button' : 'p');
+    line.className = 'lyrics__line';
+    line.textContent = text;
+    if (translation) {
+      const small = document.createElement('small');
+      small.textContent = translation;
+      line.append(small);
+    }
+    if (synced) {
+      line.type = 'button';
+      line.addEventListener('click', () => { _lyricsHeldUntil = 0; seekTo(t); });
+    }
+    return line;
+  }));
+  box.classList.toggle('is-synced', synced);
+  showPanel();
+}
+
+// 高亮唱到的那句，并把它带到中间
+function followLyrics(jump = false) {
+  if (!_lyrics?.synced) return;
+  const box = $('#lyrics');
+  const now = _lyrics.lines.findLastIndex(l => l.t <= _engine.position + 0.2);
+  if (now !== _lyricLine) {
+    for (const [i, on] of [[_lyricLine, false], [now, true]]) {
+      box.children[i]?.classList.toggle('current', on);
+      box.children[i]?.setAttribute('aria-current', on);
+    }
+    _lyricLine = now;
+    _lyricCentred = false;
+  }
+  if (_lyricCentred || box.hidden || Date.now() < _lyricsHeldUntil) return;
+  _lyricCentred = true;
+  const line = box.children[now];
+  const top = line ? line.offsetTop - (box.clientHeight - line.offsetHeight) / 2 : 0;
+  if (jump || matchMedia('(prefers-reduced-motion: reduce)').matches) box.scrollTop = top;
+  else glideLyrics(top);
+}
+
+// 自己一帧帧滚，不用 scroll-behavior: smooth：它滚到一半时，用户的滚轮会被吃掉（实测）
+let _lyricGlide = 0;
+function glideLyrics(to) {
+  const box = $('#lyrics');
+  const from = box.scrollTop, start = performance.now();
+  cancelAnimationFrame(_lyricGlide);
+  const step = () => {
+    const left = 1 - Math.min(1, (performance.now() - start) / 400);
+    box.scrollTop = to + (from - to) * left ** 3;
+    if (left) _lyricGlide = requestAnimationFrame(step);
+  };
+  _lyricGlide = requestAnimationFrame(step);
+}
+
+// 刚露出来：直接跳到位，不从头滚一遍
+function centreLyrics() {
+  cancelAnimationFrame(_lyricGlide);
+  _lyricsHeldUntil = 0;
+  _lyricCentred = false;
+  $('#lyrics').scrollTop = 0;
+  followLyrics(true);
+}
+
+// 用户动手翻，就停 4 秒不跟。拖滚动条、手机上松手后的惯性只有 scroll 事件，接着往后延
+function holdLyrics() {
+  cancelAnimationFrame(_lyricGlide);
+  _lyricsHeldUntil = Date.now() + 4000;
+  _lyricCentred = false;
+}
+for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) $('#lyrics').addEventListener(type, holdLyrics, { passive: true });
+$('#lyrics').addEventListener('scroll', () => { if (Date.now() < _lyricsHeldUntil) holdLyrics(); });
 
 // ---- 音量：所有引擎一起改，换来源时音量不跳 ----
 let _volume = 0.8;

@@ -15,7 +15,7 @@ import { idleWatch } from '../desktop/idle.js';
 import { openLog } from '../desktop/log.js';
 import { choosePort, savePort } from '../desktop/port.js';
 import { installProxy, parseEnv, parseRegistry, proxyFor, systemProxy, toEnv } from '../desktop/proxy.js';
-import { resolveClaude } from '../src/claude.js';
+import { notFound, notLoggedIn, resolveClaude } from '../src/claude.js';
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-desktop-'));
@@ -159,8 +159,9 @@ test('the window opens the app with its own profile', () => {
 
 const NPM = 'C:\\Users\\a\\AppData\\Roaming\\npm';
 const shim = target => `@ECHO off\r\nCALL :find_dp0\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\n${target}   %*\r\n`;
-const findClaude = (bin, files, env = {}) => resolveClaude(bin, {
-  platform: 'win32', env: { ...WIN, ...env }, exists: p => p in files, readText: p => files[p],
+const findClaude = (bin, files, env = {}, readRegistry = () => '') => resolveClaude(bin, {
+  platform: 'win32', env: { ...WIN, ...env }, exists: p => p in files, readText: p => files[p], readRegistry,
+  list: dir => [...new Set(Object.keys(files).filter(f => f.startsWith(`${dir}\\`)).map(f => f.slice(dir.length + 1).split('\\')[0]))],
 });
 
 test('claude.exe is found on PATH or where the installer puts it', () => {
@@ -191,6 +192,72 @@ test('the path from Settings may be quoted, and is not replaced by another claud
   const files = { 'D:\\我的 工具\\claude.exe': '', 'C:\\Users\\a\\.local\\bin\\claude.exe': '' };
   assert.equal(findClaude('"D:\\我的 工具\\claude.exe"', files).file, 'D:\\我的 工具\\claude.exe');
   assert.equal(findClaude('D:\\gone\\claude.exe', files), null);
+});
+
+test('a WinGet install is found without its folder on PATH', () => {
+  // 没开开发者模式时 WinGet 建不了 Links 里的链接，只有这个文件夹，后缀随来源变
+  const pkgs = 'C:\\Users\\a\\AppData\\Local\\Microsoft\\WinGet\\Packages';
+  const file = `${pkgs}\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\\claude.exe`;
+  assert.deepEqual(findClaude('', { [`${pkgs}\\Other.Tool_x\\claude.exe`]: '', [file]: '' }), { file, args: [] });
+  const shared = 'C:\\Program Files\\WinGet\\Packages\\Anthropic.ClaudeCode_x\\claude.exe';
+  assert.equal(findClaude('', { [shared]: '' }, { ProgramFiles: 'C:\\Program Files' }).file, shared);
+  assert.equal(findClaude('', { [`${pkgs}\\Other.Tool_x\\claude.exe`]: '' }), null);
+});
+
+test('fnm and Volta installs are found, though neither has a usable claude on PATH', () => {
+  for (const dir of ['C:\\Users\\a\\AppData\\Roaming\\fnm\\aliases\\default',
+    'C:\\Users\\a\\AppData\\Local\\Volta\\tools\\image\\packages\\@anthropic-ai\\claude-code']) {
+    const file = `${dir}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+    assert.equal(findClaude('', {
+      [`${dir}\\claude.cmd`]: shim('"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"'), [file]: '',
+    })?.file, file);
+  }
+});
+
+test('the Claude desktop app is never mistaken for Claude Code', () => {
+  const alias = 'C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps';
+  const cli = 'C:\\Users\\a\\.local\\bin\\claude.exe';
+  const files = { [`${alias}\\claude.exe`]: '', [cli]: '' };
+  assert.equal(findClaude('', files, { PATH: alias }).file, cli);
+  assert.equal(findClaude(`${alias}\\claude.exe`, files), null);
+  const app = 'C:\\Users\\a\\AppData\\Local\\AnthropicClaude\\claude.exe';
+  assert.equal(findClaude(app, { [app]: '' }), null);
+});
+
+test('a PATH changed after Claudio started is read from the registry, only when nothing else works', () => {
+  const values = {
+    'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment':
+      '\r\nHKEY_LOCAL_MACHINE\\...\\Environment\r\n    Path    REG_EXPAND_SZ    %SystemRoot%\\system32;%NOPE%\\bin\r\n    TOOLS    REG_SZ    D:\\my tools\r\n\r\n',
+    'HKCU\\Environment': '\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    relative;%tools%\\bin;\r\n\r\n',
+  };
+  const read = key => values[key] ?? assert.fail(key);
+  assert.deepEqual(findClaude('', { 'D:\\my tools\\bin\\claude.exe': '' }, { PATH: 'C:\\old' }, read),
+    { file: 'D:\\my tools\\bin\\claude.exe', args: [] });
+  assert.equal(findClaude('', {}, {}, read), null);
+
+  const never = () => assert.fail('must not read the registry');
+  const cli = 'C:\\Users\\a\\.local\\bin\\claude.exe';
+  assert.equal(findClaude('', { [cli]: '' }, {}, never).file, cli);
+  assert.equal(findClaude('D:\\gone\\claude.exe', {}, {}, never), null);
+});
+
+test('the chat says exactly how to install Claude Code and log in', () => {
+  const win = notFound('', 'win32');
+  assert.match(win, /^找不到 Claude Code/);
+  assert.match(win, /桌面应用/);
+  assert.ok(win.includes('\nirm https://claude.ai/install.ps1 | iex\n'), 'the command stands on its own line');
+  assert.match(win, /Settings/);
+  const mac = notFound('', 'darwin');
+  assert.match(mac, /^找不到 Claude Code/);
+  assert.ok(mac.includes('\ncurl -fsSL https://claude.ai/install.sh | bash\n'));
+  assert.doesNotMatch(mac, /PowerShell|irm/);
+  assert.match(notFound('D:\\gone\\claude.exe', 'win32'), /^找不到 Claude Code.*D:\\gone\\claude\.exe/s);
+
+  // claude 不一定在 PATH 里，所以给的是完整路径；单引号里 $ 不会被展开
+  assert.ok(notLoggedIn({ file: "C:\\Users\\O'Neil\\claude.exe", args: [] }, 'win32')
+    .includes("\n& 'C:\\Users\\O''Neil\\claude.exe'\n"));
+  assert.ok(notLoggedIn({ file: 'C:\\node.exe', args: ['C:\\cli.js'] }, 'win32').includes("\n& 'C:\\node.exe' 'C:\\cli.js'\n"));
+  assert.match(notLoggedIn({ file: 'claude', args: [] }, 'linux'), /还没登录.*\nclaude\n/s);
 });
 
 // ---- 系统代理 ----

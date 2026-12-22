@@ -275,6 +275,35 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bord
 .queue li.current :is(.idx, .artists, .src) { color: #ffd9ef; }
 .queue:empty::before { content: '还没有歌，跟 DJ 说句话就有了'; display: block; padding: 6px 10px; color: var(--muted); font-size: 15px; }
 
+/* ---------- 歌词 ---------- */
+.panels { display: flex; gap: 20px; }
+.panels button { position: relative; margin: -8px 0; padding: 8px 0; border: 0; background: none; font: inherit; color: var(--muted); transition: color .15s; }
+.panels button:hover, .panels button[aria-pressed="true"] { color: var(--text); }
+.panels button:disabled { cursor: default; }
+/* 两个都在时才画线；只剩队列时按钮是禁用的 */
+.panels button[aria-pressed="true"]:enabled::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 1px; height: 3px; border-radius: 2px;
+  background: var(--sunset); box-shadow: 0 0 12px rgba(255, 92, 176, .8);
+}
+.lyrics {
+  position: relative; max-height: 320px; overflow: hidden auto;
+  margin: 0 -10px; padding: 14px 0 28px;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 170, 226, .4) transparent;
+  -webkit-mask: linear-gradient(transparent, #000 22px calc(100% - 40px), transparent);
+  mask: linear-gradient(transparent, #000 22px calc(100% - 40px), transparent);
+}
+/* 唱到的那句放大用 transform：不会重新折行，后面的句子也不会跳 */
+.lyrics__line {
+  display: block; width: 100%; margin: 0; padding: 7px 16% 7px 10px; border: 0; border-radius: 12px;
+  background: none; color: var(--muted); font: 500 17px/1.45 var(--ui); text-align: left; overflow-wrap: anywhere;
+  transform-origin: left center; transition: color .25s, transform .25s, background .15s;
+}
+.lyrics__line small { display: block; font-size: 14px; }
+.is-synced .lyrics__line:hover { background: rgba(255, 214, 246, .1); }
+.lyrics__line:focus-visible { outline-offset: -2px; }
+.lyrics__line.current { color: #fff; transform: scale(1.16); text-shadow: 0 0 6px rgba(255, 92, 176, .7), 0 0 22px rgba(255, 60, 170, .9); }
+.lyrics__line.current small { color: #ffd9ef; }
+
 /* ---------- 聊天 ---------- */
 .chat { display: flex; flex-direction: column; }
 .eq-mini { display: inline-flex; align-items: flex-end; gap: 3px; height: 18px; }
@@ -296,7 +325,8 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bord
 .msg { max-width: 88%; padding: 11px 16px; border-radius: 18px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .msg.user { align-self: flex-end; border-bottom-right-radius: 6px; color: #fff; background: linear-gradient(100deg, #7440e8, #b62fd0 60%, #d92d8b); }
 .msg.dj { align-self: flex-start; border-bottom-left-radius: 6px; background: rgba(255, 226, 249, .13); box-shadow: inset 0 0 0 1px var(--hairline); }
-.msg.sys { align-self: center; max-width: 100%; padding: 2px 8px; font: 500 13px/1.5 var(--ui); color: var(--muted); text-align: center; }
+.msg.sys { white-space: pre-line; align-self: center; max-width: 100%; padding: 2px 8px; font: 500 13px/1.5 var(--ui); color: var(--muted); text-align: center; }
+.msg.sys.steps { align-self: stretch; padding: 10px 14px; border-radius: 12px; background: var(--well); color: var(--text); text-align: left; user-select: text; }
 .msg.is-writing:empty::before { content: '···'; font-weight: 700; letter-spacing: 3px; animation: thinking 1s ease-in-out infinite alternate; }
 @keyframes thinking { from { opacity: .25; } to { opacity: 1; } }
 .msg .play { margin: 10px 0 2px; padding-left: 22px; font: 500 15px/1.7 var(--ui); color: #ffc4e6; }
@@ -382,7 +412,7 @@ a { color: #ffb3df; }
   }
   .player-col { min-height: 0; }
   .queue-card { flex: 1; min-height: 0; }
-  .queue { flex: 1; min-height: 0; overflow-y: auto; }
+  .queue, .lyrics { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
   .chat { min-height: 0; }
   .chat__log { max-height: none; min-height: 0; }
 }

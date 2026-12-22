@@ -18,10 +18,6 @@ const MUSIC_PREFIXES = [
   { re: /^play\s+/i,     autoplay: true  },
 ];
 
-// 「来一首 youtube: lofi」只在指定的来源里找
-const SOURCE_PREFIX = /^(网易云|youtube|油管|spotify)\s*[:：]\s*/i;
-const SOURCE_ALIAS = { 网易云: 'ncm', youtube: 'youtube', 油管: 'youtube', spotify: 'spotify' };
-
 // onSay：DJ 边写边回报，开始想的时候先来一次空的
 export async function route(message, { onSay } = {}) {
   const text = String(message ?? '').trim();
@@ -33,9 +29,7 @@ export async function route(message, { onSay } = {}) {
 
   for (const { re, autoplay } of MUSIC_PREFIXES) {
     if (re.test(text)) {
-      const wanted = text.replace(re, '').trim();
-      const only = SOURCE_ALIAS[SOURCE_PREFIX.exec(wanted)?.[1].toLowerCase()];
-      const query = wanted.replace(SOURCE_PREFIX, '');
+      const { query, only } = sources.parseQuery(text.replace(re, ''));
       try {
         const hits = await sources.search(query, { limit: 5, only });
         return { kind: 'music', query, autoplay, hits };

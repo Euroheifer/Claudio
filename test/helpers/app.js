@@ -40,7 +40,7 @@ process.stdin.resume().on('end', async () => {
 `;
 
 // 任何关键词都命中一首同名歌；含 "nohit" 的查不到，含 "locked" 的搜得到但没有播放地址（VIP）
-const fakeNcm = (audioBase, qrDown) => `
+const fakeNcm = (audioBase, qrDown, lyrics) => `
 const unreachable = () => { throw { status: 502, body: { code: 502, msg: 'getaddrinfo ENOTFOUND music.163.com' }, cookie: [] }; };
 exports.login_qr_key = async () => ${qrDown} ? unreachable() : { status: 200, body: { data: { unikey: 'k' } } };
 exports.login_qr_create = async () => ({ status: 200, body: { data: { qrimg: 'data:image/png;base64,AA==' } } });
@@ -58,6 +58,11 @@ exports.search = async ({ keywords }) => {
   ] } } };
 };
 exports.song_url_v1 = async ({ id }) => ({ status: 200, body: { data: [{ url: locked.has(id) ? null : ${JSON.stringify(audioBase)} + id }] } });
+// 没写的歌就是没有歌词
+const lyrics = ${JSON.stringify(lyrics)};
+exports.lyric = async ({ id }) => (lyrics[id] === 'offline' ? unreachable() : {
+  status: 200, body: { lrc: { lyric: lyrics[id]?.lrc ?? '' }, tlyric: { lyric: lyrics[id]?.tlyric ?? '' } },
+});
 `;
 
 const CLOCK = `
@@ -85,7 +90,8 @@ async function freePort() {
 // t: node:test 的 TestContext，结束时自动清理。
 // onAudio(req, res): 冒充网易云 CDN。
 // qrDown: true 时拿不到登录二维码。
-export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), qrDown = false } = {}) {
+// lyrics: 网易云的歌词，{ 歌曲 id: { lrc, tlyric } }；写成 'offline' 就是连不上。
+export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), qrDown = false, lyrics = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claudio-test-'));
   for (const f of ['server.js', 'package.json', 'src', 'public', 'prompts', 'user']) {
     fs.cpSync(path.join(REPO, f), path.join(dir, f), { recursive: true });
@@ -99,7 +105,7 @@ export async function startApp(t, { onAudio = (_q, r) => r.end('audio'), qrDown 
   const cdn = http.createServer(onAudio).listen(0, '127.0.0.1');
   await once(cdn, 'listening');
   fs.writeFileSync(path.join(mods, 'NeteaseCloudMusicApi/index.js'),
-    fakeNcm(`http://127.0.0.1:${cdn.address().port}/`, qrDown));
+    fakeNcm(`http://127.0.0.1:${cdn.address().port}/`, qrDown, lyrics));
 
   const ext = path.join(dir, 'ext');
   fs.mkdirSync(ext);

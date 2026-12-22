@@ -21,6 +21,14 @@ function within(ms, promise, message) {
   ]).finally(() => clearTimeout(timer));
 }
 
+// 放 YouTube 时，页面最底下出现过一行「null」（用户截图），把整页撑出滚动条。
+// 我们自己的内容都在元素里，直接挂在 body 下的文字只会是外来的，清掉
+new MutationObserver(records => {
+  for (const n of records.flatMap(r => [...r.addedNodes])) {
+    if (n.nodeType === Node.TEXT_NODE && n.parentNode === document.body) n.remove();
+  }
+}).observe(document.body, { childList: true });
+
 // 两家的 SDK 都是加载完再调一个约定好名字的全局函数
 function loadScript(src, readyCallback, name) {
   const el = document.createElement('script');

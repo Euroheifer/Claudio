@@ -6,6 +6,7 @@
 
 - **聊着天选歌**：DJ 是 Claude，边想边写，说完歌就排好了
 - **三个来源混着放**：网易云、YouTube、Spotify 在同一个队列里连着播
+- **跟着唱**：网易云和 Spotify 的歌有歌词就显示，唱到哪句亮哪句，点一句就跳过去
 - **越用越懂你**：它会读你写的口味文件，也记得最近放过什么
 - **有自己的节奏**：每天早上排好当天的方向，整点看看要不要换换氛围
 
@@ -33,7 +34,8 @@
 | 「下雨了，有点困，来点适合写代码的」 | DJ 回你几句，挑几首歌直接放 |
 | 「来一首 晴天」「播放 晴天」 | 马上放这首，放完接着放原来的队列 |
 | 「来一首 youtube: lofi」 | 只在指定的来源里找，可以写 `网易云:`、`youtube:`、`spotify:` |
-| 「搜歌 晴天」 | 只列出找到的歌，不打断正在放的 |
+| 「在 YouTube 上帮我找 5 首汪苏泷的歌」 | DJ 挑歌，也只在你点名的来源里找 |
+| 「搜歌 晴天」 | 把找到的几首加到播放列表末尾，不打断正在放的 |
 | 「下一首」「上一首」「暂停」「继续」「静音」 | 跟按钮一样，立刻生效 |
 
 ## 连接音乐
@@ -65,7 +67,9 @@ YouTube 的 key 和 Spotify 的 Client ID 怎么申请，Settings 页面上有�
 
 ### DJ 说找不到 Claude Code，或者还没登录
 
-打开 PowerShell 运行 `claude`，按提示登录。装在特别的位置时，到 Settings 的 DJ 一栏填上它的完整路径。
+Claude Code 和 Claude 桌面应用是两个程序，只装桌面应用不够。按上面第 1 步装好，在 PowerShell 里运行 `claude`，按提示登录，不用重启 Claudio。
+
+已经装了还是找不到，就在 PowerShell 里运行 `where.exe claude`，把显示的路径填到 Settings 的 DJ 一栏。
 
 ### 有些歌被跳过
 
@@ -157,6 +161,8 @@ src/
   context.js           拼给 DJ 的提示词
   scheduler.js         定时节目
   sources/             网易云、YouTube、Spotify，以及按顺序找歌
+  simplify.js          繁体转简体，找歌词时比对歌名用
+  lyrics.js            歌词：读网易云的，Spotify 的歌也去那里找
   config.js            设置
   state.js             SQLite：对话、播放记录、每日安排
   guard.js             挡掉来自别的网站的请求
@@ -178,6 +184,7 @@ test/                  测试
 | POST | `/api/chat` | 跟 DJ 说话 `{message}` |
 | GET | `/api/now`、`/api/next` | 正在放的歌、队列 |
 | POST | `/api/plays` | 播放器上报开始放的歌 `{id, name, artists, source}` |
+| GET | `/api/lyrics` | 歌词 `?source=ncm&id=…`；Spotify 的歌还要带 `name`、`artist`、`duration`（毫秒） |
 | POST | `/api/queue/resolve` | 直接指定歌单 `{queries: ["歌名 - 艺人"]}` |
 | GET | `/api/taste`、`/api/plan/today` | 口味文件、今天的安排 |
 | GET、PUT | `/api/settings` | 设置。只能在本机改，密钥不会回传 |
@@ -206,6 +213,7 @@ Claudio 是个人项目，仅供个人非商业使用，跟下面这些公司都
 - [NeteaseCloudMusicApi](https://www.npmjs.com/package/NeteaseCloudMusicApi)：网易云的非官方接口
 - YouTube Data API 和官方嵌入播放器
 - Spotify Web API 和 Web Playback SDK
+- [OpenCC](https://github.com/BYVoid/OpenCC) 的繁简对照表（Apache 2.0）
 - 字体 Chakra Petch 和 Mr Dafoe（SIL OFL 1.1）
 
 ## 缘起
