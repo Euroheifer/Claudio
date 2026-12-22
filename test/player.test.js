@@ -239,7 +239,7 @@ test('speech that fails to load still gives the music back', async t => {
 test('搜歌 says why when NetEase cannot be reached', async t => {
   const { player } = await playingQueue(t);
   await player.send('搜歌 offline');
-  assert.match(player.chat(), /搜索失败: getaddrinfo ENOTFOUND music\.163\.com/);
+  assert.match(player.chat(), /搜索失败: 网易云: getaddrinfo ENOTFOUND music\.163\.com/);
   assert.doesNotMatch(player.chat(), /没找到/);
   await player.nowPlaying('A');
 });
@@ -252,7 +252,7 @@ test('DJ picks that could not be looked up are not called unmatched', async t =>
   await player.nowPlaying('P');
   assert.equal(player.queueText().match(/搜索失败/g)?.length, 1);
   assert.equal(player.queueText().match(/未匹配/g)?.length, 1);
-  assert.match(player.chat(), /1 首歌没查成: getaddrinfo ENOTFOUND music\.163\.com/);
+  assert.match(player.chat(), /1 首歌没查成: 网易云: getaddrinfo ENOTFOUND music\.163\.com/);
 });
 
 test('a QR code that cannot be created says why', async t => {

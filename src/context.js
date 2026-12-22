@@ -1,10 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as state from './state.js';
+import { APP_ROOT, DATA_DIR } from './paths.js';
 import { localDay } from './time.js';
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function readSafe(p) {
   try { return fs.readFileSync(p, 'utf8').trim(); }
@@ -12,7 +10,7 @@ function readSafe(p) {
 }
 
 export function readUserCorpus() {
-  const dir = path.join(ROOT, 'user');
+  const dir = path.join(DATA_DIR, 'user');
   if (!fs.existsSync(dir)) return {};
   const out = {};
   for (const f of fs.readdirSync(dir)) {
@@ -24,7 +22,7 @@ export function readUserCorpus() {
 }
 
 export function readPersona() {
-  return readSafe(path.join(ROOT, 'prompts/dj-persona.md'));
+  return readSafe(path.join(APP_ROOT, 'prompts/dj-persona.md'));
 }
 
 // 把 messages 表里的一行变成一句对话；指令、搜歌、报错这些不算对话

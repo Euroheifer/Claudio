@@ -32,6 +32,7 @@ $$('.tab').forEach(tab => {
     const target = tab.dataset.view;
     $$('.tab').forEach(t => t.classList.toggle('active', t === tab));
     $$('.view').forEach(v => v.classList.toggle('active', v.dataset.view === target));
+    updateDock();
     if (target === 'profile') loadProfile();
     if (target === 'settings') loadSettings();
   });
@@ -70,7 +71,7 @@ function handleEvent(msg) {
     return;
   }
   if (msg.type === 'now') {
-    renderNow(msg.track);
+    showServerNow(msg.track);
     return;
   }
   if (msg.type === 'queue') {
@@ -112,6 +113,13 @@ function appendUser(text) {
   log.scrollTop = log.scrollHeight;
 }
 
+// 同一个原因只说一次，不然 DJ 每开口一回就报一遍
+let _sayError = '';
+function sayFailed(message) {
+  if (message !== _sayError) appendSys(`DJ 开不了口：${message}`);
+  _sayError = message;
+}
+
 // 返回是否真的有声音可放（没有 TTS 引擎时为 false）
 async function maybeSpeak(text, hasPicks) {
   if (!text || !text.trim()) return false;
@@ -122,12 +130,14 @@ async function maybeSpeak(text, hasPicks) {
       body: JSON.stringify({ text }),
     });
     const out = await r.json();
+    if (out.error) sayFailed(out.error);
     if (!out.url) return false;
-    const audio = $('#audio');
-    const then = hasPicks ? 'queue' : interruptedSong(); // 换 src 之前记下进度
-    audio.src = out.url;
+    const then = hasPicks ? 'queue' : interruptedSong(); // 换之前记下进度
+    for (const e of ENGINES) if (e !== audio) e.pause(); // 只是暂停：YouTube 的画面留着，等会儿接着放
+    _engine = audio;
     _source = { kind: 'say', then };
-    audio.play().catch(() => { /* autoplay blocked outside user gesture */ });
+    audio.load(out);
+    startEngine();
     return true;
   } catch { return false; }
 }
@@ -152,11 +162,11 @@ function renderResult(result) {
   el.className = 'msg dj';
 
   if (result.kind === 'cmd') {
-    runCommand(result.action);
-    el.textContent = `→ ${result.action === 'mute' && !_audio.muted ? 'unmute' : result.action}`;
+    if (_speaker) runCommand(result.action);
+    el.textContent = `→ ${result.action === 'mute' && !_muted ? 'unmute' : result.action}`;
   } else if (result.kind === 'music') {
     const hits = (result.hits || [])
-      .map(h => `<li>${escape(h.name)} - ${escape((h.artists || []).join(' / '))}</li>`).join('');
+      .map(h => `<li>${escape(h.name)} - ${escape((h.artists || []).join(' / '))} ${sourceTag(h)}</li>`).join('');
     const outcome = result.error ? `搜索失败: ${escape(result.error)}` : '没找到';
     el.innerHTML = `
       <div>🎵 搜索 <b>${escape(result.query)}</b></div>
@@ -183,11 +193,13 @@ function renderResult(result) {
 
   if (result.kind === 'music' && result.playId) {
     renderQueue(result.queue);
+    if (!_speaker) return;
+    _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
   }
   if (result.kind === 'claude') {
     if (result.play?.length) renderQueue(result.play);
-    speakThenPlay(result);
+    if (_speaker) speakThenPlay(result);
   }
 }
 
@@ -222,21 +234,50 @@ form.addEventListener('submit', async e => {
 //               'queue'                         DJ 选了新歌，从头放队列
 //               { id, time, playing, … }        没选新歌，回到被打断的那首
 //               null                            本来就没在放，安静
-//             { kind: 'queue', idx: N }      — 当前正在放队列第 N 首
+//             { kind: 'queue', idx: N, song } — 当前正在放队列第 N 首（队列可能随后换掉，所以记下歌本身）
 //             null                            — 空闲
-// audio.ended 事件触发 advance()：
-//   say -> then
-//   queue[i] -> queue[i+1]（到末尾就停）
-// audio.error 触发 skipUnplayable()：跳到下一首能放的
+// 声音从 _engine 出（见 engines.js），同一时刻只有它能响。它的事件推动状态机：
+//   ended   say -> then；queue[i] -> queue[i+1]（到末尾就停）
+//   error   skipUnplayable()：跳到下一首能放的
+// 其它引擎迟到的事件一律不理
+const audio = new Engines.AudioEngine($('#audio'));
+const ENGINE = {
+  ncm: audio, // DJ 说话也用它
+  youtube: new Engines.YouTubeEngine($('#screen')),
+  spotify: new Engines.SpotifyEngine(),
+};
+const ENGINES = Object.values(ENGINE);
+const SOURCE_LABEL = { ncm: '网易云', youtube: 'YouTube', spotify: 'Spotify' };
+const sourceOf = track => track.source ?? 'ncm';
+
+let _engine = audio;
 let _playlist = [];
 let _source = null;
-let _resolving = false;       // 队列还在解析成网易云歌曲
+let _resolving = false;       // 队列还在解析成具体的歌
 let _startWhenReady = false;  // 解析完就从第一首开始放
 let _reported = false;        // 当前这首是否已上报 /api/plays
-let _wantsSound = false;      // 用户想听着（没暂停）。加载失败时浏览器会把 audio.paused 改成 true，不能靠它
+let _wantsSound = false;      // 用户想听着（没暂停）。加载要时间，也会失败，不能看播放器自己的状态
 let _step = 1;                // 放不了时往哪边跳：1 往后，-1 往前（上一首）
+let _lastId = null;           // 停下之前的那首，▶ 从它开始
+const _down = new Set();      // 整个放不了的来源（比如 Spotify 没有 Premium），队列里它的歌直接略过
+
+const TRACK_URL = {
+  youtube: id => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`,
+  spotify: id => `https://open.spotify.com/track/${encodeURIComponent(id)}`,
+};
+
+function sourceTag(track) {
+  return `<span class="src">${escape(SOURCE_LABEL[sourceOf(track)])}</span>`;
+}
 
 function renderNow(track) {
+  const link = $('#now-link');
+  const url = TRACK_URL[track?.source]?.(String(track.id).split(':').pop());
+  link.hidden = !url;
+  if (url) {
+    link.href = url;
+    link.textContent = `在 ${SOURCE_LABEL[track.source]} 打开`;
+  }
   if (!track || !track.title) {
     $('#now-title').textContent = '—';
     return;
@@ -246,11 +287,20 @@ function renderNow(track) {
     : track.title;
 }
 
+// 服务端记的是最近真正放出来的歌。自己手上有歌时以自己的为准，
+// 不然加载慢一点，标题就会跳回上一首
+function showServerNow(track) {
+  if (!_source) renderNow(track);
+}
+
 function setPlayerState(s) {
   const stateEl = $('#player-state');
   if (stateEl) stateEl.textContent = s;
-  const player = document.querySelector('.player');
-  if (player) player.classList.toggle('is-idle', s === 'IDLE' || s === 'PAUSED');
+  // is-idle 同时决定播放键的图标和落日条纹动不动（见 style.css）
+  const idle = s === 'IDLE' || s === 'PAUSED';
+  document.body.classList.toggle('is-playing', s === 'PLAYING');
+  $('.player')?.classList.toggle('is-idle', idle);
+  $('#btn-play').setAttribute('aria-label', idle ? '播放' : '暂停');
 }
 
 // renderQueue 兼容两种形状：未 resolve 的字符串数组（来自 claude 立刻返回的 play[]）
@@ -269,6 +319,7 @@ function renderRawQueue(items) {
   const ol = $('#queue');
   ol.innerHTML = '';
   _playlist = [];
+  _shownQueue = null;
   _resolving = items.length > 0;
   $('#queue-count').textContent = `${items.length} TRACK${items.length === 1 ? '' : 'S'}`;
   for (const [i, item] of items.entries()) {
@@ -283,9 +334,15 @@ function renderRawQueue(items) {
   }
 }
 
+let _shownQueue = null; // 每 10 秒会拉一次队列，没变就不重画，免得键盘焦点丢了
 function renderResolvedQueue(items) {
+  const key = JSON.stringify(items);
+  if (key === _shownQueue) return;
+  _shownQueue = key;
   _playlist = items.filter(x => x.status === 'matched');
   _resolving = false;
+  // 队列换了，正在放的这首可能挪了位置，也可能不在里面了（-1，放完从头开始）
+  if (_source?.kind === 'queue') _source.idx = _playlist.findIndex(x => x.id === _source.song.id);
   const ol = $('#queue');
   ol.innerHTML = '';
   $('#queue-count').textContent = `${items.length} TRACK${items.length === 1 ? '' : 'S'}`;
@@ -298,11 +355,16 @@ function renderResolvedQueue(items) {
       li.dataset.idx = idx;
       li.innerHTML = `
         <span class="idx">${num}</span>
-        <span class="name">${escape(item.name)}</span>
+        <button type="button" class="name">${escape(item.name)}</button>
         <span class="artists">${escape((item.artists || []).join(', '))}</span>
+        ${sourceTag(item)}
       `;
       li.title = '点击播放';
-      li.addEventListener('click', () => playQueueIdx(idx));
+      li.addEventListener('click', () => {
+        _down.clear(); // 用户点名要听，再试一次
+        becomeSpeaker();
+        playQueueIdx(idx);
+      });
     } else {
       li.innerHTML = `
         <span class="idx">${num}</span>
@@ -319,21 +381,25 @@ function renderResolvedQueue(items) {
 // 从头放队列；还没解析完就等 renderResolvedQueue 来接
 function startQueue() {
   _startWhenReady = _resolving;
-  if (!_resolving) playQueueIdx(0);
+  if (_resolving) return;
+  _down.clear();
+  playQueueIdx(0);
 }
 
-// 播报要占用 <audio>，先记下正在放的歌。连着播报时沿用上一段记下的。
+// 播报要用 <audio>，先记下正在放的歌。连着播报时沿用上一段记下的。
 function interruptedSong() {
   if (_source?.kind === 'say') return _source.then;
-  const song = _source?.kind === 'queue' && _playlist[_source.idx];
-  if (!song) return null;
-  return { id: song.id, time: _audio.currentTime, playing: !_audio.paused, reported: _reported };
+  if (_source?.kind !== 'queue') return null;
+  const { song } = _source;
+  return { id: song.id, time: _engine.position, playing: _wantsSound, reported: _reported };
 }
 
 function goIdle() {
+  _lastId = null;
   _source = null;
-  _audio.pause();
-  _audio.removeAttribute('src'); // 让 ▶ 从队列开始，而不是重放刚才那段
+  _wantsSound = false;
+  for (const e of ENGINES) e.stop();
+  showScreen(false);
   setPlayerState('IDLE');
   markCurrentInQueue();
 }
@@ -346,10 +412,13 @@ function afterSpeech(then) {
     if (then?.playing) startQueue();
     return;
   }
-  loadQueueIdx(idx);
-  _audio.currentTime = then.time;
+  loadQueueIdx(idx, then.time);
   _reported = then.reported;
-  if (then.playing) startAudio();
+  if (then.playing) startEngine();
+  else {
+    _wantsSound = false;
+    setPlayerState('PAUSED');
+  }
 }
 
 // 当前这首在队列里的位置；播报时算被打断的那首；没有则 -1
@@ -369,113 +438,204 @@ function markCurrentInQueue() {
       && li.classList.contains('matched')
       && Number(li.dataset.idx) === _source.idx;
     li.classList.toggle('current', isCurrent);
+    li.setAttribute('aria-current', isCurrent);
     idxEl.textContent = isCurrent ? '▶' : num;
   });
 }
 
-// 当前这首加载失败（VIP / 地区限制 / 断流）：跳过。暂停中就只换歌，不出声。
-function skipUnplayable() {
-  const { idx } = _source;
-  appendSys(`跳过「${_playlist[idx]?.name ?? '?'}」：放不了（VIP、地区限制或网络问题）`);
-  if (idx + _step < 0) _step = 1; // 前面没有了，掉头
-  if (idx + _step >= _playlist.length) return goIdle();
-  loadQueueIdx(idx + _step);
-  if (_wantsSound) startAudio();
+// 从 idx 往 _step 方向找下一首，略过整个放不了的来源；没有就 -1
+function nextPlayable(idx) {
+  do {
+    if (idx + _step < 0) _step = 1; // 前面没有了，掉头
+    idx += _step;
+    if (idx >= _playlist.length) return -1;
+  } while (_down.has(sourceOf(_playlist[idx])));
+  return idx;
+}
+
+// 当前这首放不了：说清原因，跳过。暂停中就只换歌，不出声。
+// fatal：换一首也没用，只说一次，后面同来源的歌不再一首首试
+function skipUnplayable({ message, fatal }) {
+  const { idx, song } = _source;
+  if (fatal) {
+    _down.add(sourceOf(song));
+    appendSys(`${SOURCE_LABEL[sourceOf(song)]} 的歌先跳过：${message}`);
+  } else {
+    appendSys(`跳过「${song.name}」：${message}`);
+  }
+  const next = nextPlayable(idx);
+  if (next < 0) {
+    goIdle();
+    if (fatal) _lastId = song.id; // 解决之后按 ▶ 从这首接着来
+    return;
+  }
+  loadQueueIdx(next);
+  if (_wantsSound) startEngine();
+  else setPlayerState('PAUSED');
 }
 
 function playQueueIdx(idx, step = 1) {
   _step = step;
   _startWhenReady = false;
-  if (idx < 0 || idx >= _playlist.length) {
-    _source = null;
-    markCurrentInQueue();
-    return;
-  }
+  if (_down.has(sourceOf(_playlist[idx] ?? {}))) idx = nextPlayable(idx);
+  if (idx < 0 || idx >= _playlist.length) return goIdle();
   loadQueueIdx(idx);
-  startAudio();
+  startEngine();
 }
 
-function startAudio() {
-  _audio.play().catch(e => {
-    // 切歌打断、加载失败（由 error 事件处理）都不用报
-    if (e.name === 'AbortError' || e.name === 'NotSupportedError') return;
-    appendSys(`play failed: ${e.message}`);
-  });
+function startEngine() {
+  _wantsSound = true;
+  setPlayerState('LOADING');
+  _engine.play();
 }
 
-function loadQueueIdx(idx) {
+function loadQueueIdx(idx, position = 0) {
   const item = _playlist[idx];
-  const src = `/api/ncm/stream/${item.id}`;
-  const audio = $('#audio');
-  audio.src = src;
-  _source = { kind: 'queue', idx };
+  _engine = ENGINE[sourceOf(item)];
+  for (const e of ENGINES) if (e !== _engine) e.stop();
+  _source = { kind: 'queue', idx, song: item };
   _reported = false;
-  renderNow({ title: item.name, artist: (item.artists || []).join(' / ') });
+  showScreen(sourceOf(item) === 'youtube'); // 先露出画面，再开始放
+  _engine.load(item, { position });
+  renderNow({ ...item, title: item.name, artist: (item.artists || []).join(' / ') });
+  renderTime();
   markCurrentInQueue();
 }
 
 // 播放历史是 DJ 的记忆。每首只报一次，暂停再继续不算新的。
 function reportPlay() {
   if (_source?.kind !== 'queue' || _reported) return;
-  const song = _playlist[_source.idx];
-  if (!song) return;
+  const { song } = _source;
   _reported = true;
   fetch('/api/plays', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: song.id, name: song.name, artists: song.artists }),
+    body: JSON.stringify({ id: song.id, name: song.name, artists: song.artists, source: sourceOf(song) }),
   }).catch(() => {});
 }
 
-// ---- audio element wiring ----
-const _audio = $('#audio');
-_audio.volume = 0.8;
+// ---- 引擎事件 ----
+function onEngine(type, fn) {
+  for (const e of ENGINES) e.addEventListener(type, ev => { if (e === _engine) fn(ev.detail); });
+}
 
-_audio.addEventListener('ended', () => {
-  if (!_source) { setPlayerState('IDLE'); return; }
-  if (_source.kind === 'say') {
-    afterSpeech(_source.then);
-  } else if (_source.kind === 'queue') {
-    playQueueIdx(_source.idx + 1);
-  }
-});
-
-_audio.addEventListener('error', () => {
-  if (_source?.kind === 'say') afterSpeech(_source.then);
-  else if (_source?.kind === 'queue') skipUnplayable();
-});
-
-_audio.addEventListener('playing', reportPlay);
-_audio.addEventListener('play',  () => {
+onEngine('playing', () => {
   _wantsSound = true;
   setPlayerState('PLAYING');
-  $('#btn-play').textContent = '❚❚';
+  reportPlay();
 });
-_audio.addEventListener('pause', () => {
+// 轮不到它的时候自己响了（比如 DJ 说话时点了 YouTube 画面）：按回去
+for (const e of ENGINES) e.addEventListener('playing', () => { if (e !== _engine) e.pause(); });
+
+onEngine('paused', () => {
+  if (!_source) return;
   _wantsSound = false;
-  setPlayerState(_audio.currentTime > 0 && _audio.currentTime < _audio.duration ? 'PAUSED' : 'IDLE');
-  $('#btn-play').textContent = '▶';
+  setPlayerState('PAUSED');
 });
 
-_audio.addEventListener('timeupdate', () => {
-  $('#cur-time').textContent = fmtTime(_audio.currentTime);
-  const ratio = _audio.duration ? _audio.currentTime / _audio.duration : 0;
+onEngine('ended', () => {
+  if (_source?.kind === 'say') afterSpeech(_source.then);
+  else if (_startWhenReady) goIdle(); // DJ 的新歌单还在找，找到就从头放
+  else if (_source?.kind === 'queue') playQueueIdx(_source.idx + 1);
+});
+
+onEngine('error', detail => {
+  if (_source?.kind === 'say') afterSpeech(_source.then);
+  else if (_source?.kind === 'queue') skipUnplayable(detail);
+});
+
+onEngine('blocked', () => {
+  _wantsSound = false;
+  setPlayerState('PAUSED');
+  appendSys('浏览器拦住了自动播放，点一下 ▶');
+});
+
+onEngine('time', renderTime);
+
+// ---- 进度 ----
+function songDuration() {
+  return _engine.duration || (_source?.song?.duration ?? 0) / 1000; // 还没加载好时用搜索结果里的
+}
+
+function renderTime() {
+  const dur = songDuration();
+  const pos = _engine.position;
+  const ratio = dur ? Math.min(1, pos / dur) : 0;
+  $('#cur-time').textContent = fmtTime(pos);
+  $('#dur-time').textContent = fmtTime(dur);
   $('#progress-fill').style.width = `${(ratio * 100).toFixed(2)}%`;
+  const bar = $('#progress-bar');
+  bar.setAttribute('aria-valuenow', Math.round(ratio * 100));
+  bar.setAttribute('aria-valuetext', `${fmtTime(pos)} / ${fmtTime(dur)}`);
+}
+
+function seekTo(sec) {
+  const dur = songDuration();
+  if (!_source || !dur) return;
+  _engine.seek(Math.max(0, Math.min(dur, sec)));
+  renderTime();
+}
+
+$('#progress-bar').addEventListener('click', e => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  seekTo((e.clientX - rect.left) / rect.width * songDuration());
 });
-_audio.addEventListener('loadedmetadata', () => {
-  $('#dur-time').textContent = fmtTime(_audio.duration);
+$('#progress-bar').addEventListener('keydown', e => {
+  const by = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
+  if (!by) return;
+  e.preventDefault();
+  seekTo(_engine.position + by);
 });
+
+// ---- 音量：所有引擎一起改，换来源时音量不跳 ----
+let _volume = 0.8;
+let _muted = false;
+function applyVolume() { for (const e of ENGINES) e.setVolume(_volume, _muted); }
+applyVolume();
+
+$('#vol').addEventListener('input', e => {
+  _muted = false;
+  _volume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+  applyVolume();
+});
+
+// ---- YouTube 画面 ----
+// 条款要求播放时画面一直看得见，所以切到别的页、或者把它滚出屏幕时，
+// 整个播放器缩成一块浮在顶栏下面，而不是藏起来继续响。
+// iframe 在 DOM 里一挪就会重新加载，所以只改样式，不搬节点
+function showScreen(on) {
+  document.body.classList.toggle('has-video', on);
+  updateDock();
+}
+
+function updateDock() {
+  const slot = $('.player-slot');
+  const video = document.body.classList.contains('has-video');
+  const away = !$('.view[data-view="player"]').classList.contains('active');
+  const scrolledOff = slot.getBoundingClientRect().top < $('.tabs').offsetHeight - 14;
+  const dock = video && (away || scrolledOff);
+  if (dock === document.body.classList.contains('is-docked')) return;
+  slot.style.height = dock ? `${slot.offsetHeight}px` : ''; // 占住原来的位置，页面不跳
+  document.body.classList.toggle('is-docked', dock);
+}
+addEventListener('scroll', updateDock, { passive: true });
+addEventListener('resize', updateDock);
 
 // transport — 按钮和聊天指令（下一首 / 暂停 / …）走同一套
 const TRANSPORT = {
   play() {
-    if (!_audio.paused) return;
-    if (_audio.src) _audio.play().catch(() => {});
-    else if (_playlist.length) playQueueIdx(0);
+    if (_wantsSound) return;
+    if (_source) return startEngine();
+    if (!_playlist.length) return;
+    _down.clear();
+    playQueueIdx(Math.max(0, _playlist.findIndex(x => x.id === _lastId)));
   },
   pause() {
     _startWhenReady = false;
-    _audio.pause();
+    if (!_source) return;
+    _wantsSound = false;
+    _engine.pause();
+    setPlayerState('PAUSED');
   },
   prev() {
     if (currentIdx() > 0) playQueueIdx(currentIdx() - 1, -1);
@@ -483,35 +643,54 @@ const TRANSPORT = {
   next() {
     if (_playlist.length) playQueueIdx(currentIdx() + 1);
   },
-  mute() { _audio.muted = !_audio.muted; },
+  mute() {
+    _muted = !_muted;
+    applyVolume();
+  },
 };
 
 function runCommand(action) { TRANSPORT[action]?.(); }
 
-$('#btn-play').addEventListener('click', () => runCommand(_audio.paused ? 'play' : 'pause'));
-$('#btn-prev').addEventListener('click', () => runCommand('prev'));
-$('#btn-next').addEventListener('click', () => runCommand('next'));
+// ---- 同一个浏览器里开了几个窗口时，只有一个出声 ----
+// 出声的那个拿着锁；其它窗口照样能聊天，指令由它执行。它关掉后，下一个自动接上。
+// 在别的窗口点播放，就把锁抢过去。（手机经局域网打开时没有 locks，各放各的）
+let _speaker = !navigator.locks;
+
+function waitToSpeak(options = {}) {
+  navigator.locks.request('claudio-speaker', options, () => {
+    _speaker = true;
+    return new Promise(() => {}); // 一直拿着，直到窗口关掉或被抢走
+  }).catch(() => {
+    _speaker = false;
+    TRANSPORT.pause();
+    waitToSpeak();
+  });
+}
+
+function becomeSpeaker() {
+  if (_speaker) return;
+  _speaker = true;
+  waitToSpeak({ steal: true });
+}
+
+if (navigator.locks) {
+  waitToSpeak();
+  setTimeout(() => {
+    if (!_speaker) appendSys('另一个 Claudio 窗口在负责出声；在这里点播放，就换到这个窗口');
+  }, 500);
+}
+
+$('#btn-play').addEventListener('click', () => {
+  becomeSpeaker();
+  runCommand(_wantsSound ? 'pause' : 'play');
+});
+$('#btn-prev').addEventListener('click', () => { becomeSpeaker(); runCommand('prev'); });
+$('#btn-next').addEventListener('click', () => { becomeSpeaker(); runCommand('next'); });
 $('#btn-stop').addEventListener('click', () => {
   _startWhenReady = false;
-  _audio.pause();
-  _audio.currentTime = 0;
-  _source = null;
-  setPlayerState('IDLE');
-  markCurrentInQueue();
-});
-
-// seek
-$('#progress-bar').addEventListener('click', e => {
-  if (!_audio.duration) return;
-  const rect = e.currentTarget.getBoundingClientRect();
-  const ratio = (e.clientX - rect.left) / rect.width;
-  _audio.currentTime = Math.max(0, Math.min(_audio.duration, ratio * _audio.duration));
-});
-
-// volume
-$('#vol').addEventListener('input', e => {
-  _audio.muted = false;
-  _audio.volume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+  const id = _source?.song?.id ?? _source?.then?.id;
+  goIdle();
+  _lastId = id;
 });
 
 setPlayerState('IDLE');
@@ -522,7 +701,7 @@ async function loadNow() {
       fetch('/api/now').then(r => r.json()),
       fetch('/api/next').then(r => r.json()),
     ]);
-    if (now) renderNow(now);
+    if (now) showServerNow(now);
     // 解析期间服务端队列是空的，别把「resolving…」冲掉
     if (!_resolving || next?.length) renderQueue(Array.isArray(next) ? next : []);
   } catch {}
@@ -551,6 +730,7 @@ async function loadProfile() {
 
 // ---- settings view ----
 async function loadSettings() {
+  loadSourceSettings();
   $('#set-server').textContent = location.origin;
   $('#set-ws').textContent = ws?.readyState === 1 ? 'open' : 'closed';
   try {
@@ -637,6 +817,217 @@ async function pollNCMLogin(key) {
     $('#ncm-qr-status').textContent = `轮询失败: ${e.message}`;
   }
 }
+
+// ---- 音乐来源 / DJ 设置 ----
+let _settings = null;  // GET /api/settings 的结果
+let _spotify = null;   // GET /api/spotify/status 的结果
+
+async function api(path, { method, body } = {}) {
+  const r = await fetch(path, {
+    method,
+    ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error ?? `服务返回错误 ${r.status}`);
+  return out;
+}
+
+function note(el, text, isError = false) {
+  el.textContent = text;
+  el.classList.toggle('is-error', isError);
+}
+
+async function loadSourceSettings() {
+  const msg = $('#sources-msg');
+  try {
+    renderSettings(await api('/api/settings'));
+    note(msg, '');
+  } catch (e) {
+    note(msg, `读取设置失败: ${e.message}`, true);
+  }
+  refreshSpotify();
+}
+
+// 存好返回 true；失败把服务端的原因写在 msg 里
+async function saveSettings(patch, msg, done = '已保存') {
+  note(msg, '保存中…');
+  try {
+    renderSettings(await api('/api/settings', { method: 'PUT', body: patch }), patch);
+    _down.clear(); // 设置变了，之前放不了的来源可以再试
+    note(msg, done);
+    return true;
+  } catch (e) {
+    if (_settings) renderSettings(_settings); // 开关拨回去
+    note(msg, `没保存: ${e.message}`, true);
+    return false;
+  }
+}
+
+function renderSettings(data, saved = {}) {
+  _settings = data;
+  const { settings } = data;
+  renderSources();
+  for (const field of $$('[data-setting]')) {
+    const value = settings[field.name];
+    if (field.type === 'password') {
+      field.placeholder = value.set ? `已设置 ${value.hint}` : '';
+      $(`[data-clear="${field.name}"]`).hidden = !value.set;
+    } else if (field.name in saved || field.value === (field.dataset.saved ?? '')) { // 正在改、还没存的不动它
+      field.value = value;
+    }
+    if (field.type !== 'password') field.dataset.saved = value;
+  }
+}
+
+// 启用的按优先级排在前面，关掉的放最后
+function renderSources() {
+  const on = _settings.settings.sources;
+  const list = $('#sources');
+  const focused = document.activeElement;
+  const items = [...list.children];
+  const rank = li => (on.includes(li.dataset.source) ? on.indexOf(li.dataset.source) : on.length);
+  list.append(...items.sort((a, b) => rank(a) - rank(b)));
+  for (const li of items) {
+    const id = li.dataset.source;
+    const enabled = on.includes(id);
+    li.classList.toggle('is-off', !enabled);
+    li.querySelector('[role="switch"]').checked = enabled;
+    li.querySelector('[data-move="-1"]').disabled = !enabled || on[0] === id;
+    li.querySelector('[data-move="1"]').disabled = !enabled || on.at(-1) === id;
+    const state = li.querySelector('.source__state');
+    state.textContent = enabled ? sourceState(id) : '已关闭';
+    state.dataset.ok = _settings.ready.includes(id);
+  }
+  // 挪节点会丢焦点；按钮挪到头变灰了，就落到同一行另一个上
+  if (list.contains(focused)) {
+    const row = focused.closest('li');
+    (focused.disabled ? row.querySelector('[data-move]:not(:disabled)') ?? row.querySelector('[role="switch"]') : focused).focus();
+  }
+}
+
+function sourceState(id) {
+  if (id === 'ncm') return '可用';
+  if (id === 'youtube') return _settings.ready.includes(id) ? '可用' : '还没填 API key';
+  if (!_spotify) return '查询中…';
+  if (_spotify.error) return '用不了';
+  if (!_spotify.configured) return '还没填 Client ID';
+  if (!_spotify.connected) return '还没连接';
+  return _spotify.user ? `已连接 · ${_spotify.user.name}` : '已连接';
+}
+
+$('#sources').addEventListener('change', e => {
+  if (!e.target.matches('[role="switch"]')) return;
+  const id = e.target.closest('li').dataset.source;
+  const rest = _settings.settings.sources.filter(s => s !== id);
+  saveSettings({ sources: e.target.checked ? [...rest, id] : rest }, $('#sources-msg'),
+    `${SOURCE_LABEL[id]} 已${e.target.checked ? '打开' : '关闭'}`);
+});
+
+$('#sources').addEventListener('click', e => {
+  const btn = e.target.closest('[data-move]');
+  if (!btn) return;
+  const id = btn.closest('li').dataset.source;
+  const order = _settings.settings.sources.filter(s => s !== id);
+  const at = _settings.settings.sources.indexOf(id) + Number(btn.dataset.move);
+  saveSettings({ sources: order.toSpliced(at, 0, id) }, $('#sources-msg'), `${SOURCE_LABEL[id]} 现在排第 ${at + 1}`);
+});
+
+for (const form of $$('form.settings-form')) {
+  const msg = form.querySelector('.form-msg');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const patch = {};
+    for (const f of form.querySelectorAll('[data-setting]')) {
+      const value = f.value.trim();
+      // 密钥只写不读：留空 = 不改
+      if (f.type === 'password' ? value : value !== f.dataset.saved) patch[f.name] = value;
+    }
+    if (!Object.keys(patch).length) return note(msg, '没有改动');
+    if (!await saveSettings(patch, msg)) return;
+    for (const f of form.querySelectorAll('[type="password"]')) f.value = '';
+    refreshSpotify();
+  });
+  form.addEventListener('click', async e => {
+    const key = e.target.dataset.clear;
+    if (!key || !await saveSettings({ [key]: '' }, msg, '已清除')) return;
+    if (_settings.settings[key].set) note(msg, '已清除，现在用的是环境变量里的');
+  });
+}
+
+// ---- Spotify 连接 ----
+// 授权在另一个窗口完成，回调页在 127.0.0.1（Spotify 不认 localhost），
+// 跟这个页面可能不同源，所以不靠窗口之间传话，只问服务端
+const SPOTIFY_POLL = 2000;
+const SPOTIFY_WAIT = 5 * 60_000;
+let _spotifyPoll = null;
+
+async function refreshSpotify() {
+  const before = _spotify?.connected;
+  try {
+    _spotify = await api('/api/spotify/status');
+  } catch (e) {
+    _spotify = { error: e.message };
+  }
+  const { error, configured, connected, redirectUri } = _spotify;
+  if (redirectUri) $('#spotify-redirect').value = redirectUri;
+  $('#spotify-connect').hidden = !configured || connected;
+  $('#spotify-logout').hidden = !connected;
+  if (error) note($('#spotify-msg'), error, true);
+  if (connected && !before) {
+    clearTimeout(_spotifyPoll);
+    _spotifyPoll = null;
+    note($('#spotify-msg'), '');
+    _down.delete('spotify');
+  }
+  // 连上或断开之后，「哪些来源能用」也变了
+  if (Boolean(connected) !== Boolean(_settings?.ready.includes('spotify'))) {
+    try { _settings = await api('/api/settings'); } catch { /* 下次打开再读 */ }
+  }
+  if (_settings) renderSources();
+}
+
+function waitForSpotify(until) {
+  clearTimeout(_spotifyPoll);
+  _spotifyPoll = setTimeout(async () => {
+    _spotifyPoll = null;
+    await refreshSpotify();
+    if (_spotify.connected) return;
+    if (Date.now() < until) waitForSpotify(until);
+    else note($('#spotify-msg'), '没等到授权完成，再点一次连接试试', true);
+  }, SPOTIFY_POLL);
+}
+
+$('#spotify-connect').addEventListener('click', () => {
+  note($('#spotify-msg'), '在新窗口里登录并同意授权，完成后这里会自动更新');
+  waitForSpotify(Date.now() + SPOTIFY_WAIT);
+});
+
+addEventListener('focus', () => { if (_spotifyPoll) refreshSpotify(); });
+
+$('#spotify-logout').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await api('/api/spotify/logout', { method: 'POST' });
+    note($('#spotify-msg'), '已断开');
+  } catch (err) {
+    note($('#spotify-msg'), `断开失败: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+    refreshSpotify();
+  }
+});
+
+$('#spotify-copy').addEventListener('click', async () => {
+  const field = $('#spotify-redirect');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    note($('#spotify-msg'), '已复制');
+  } catch {
+    field.select(); // 没有剪贴板权限，选中让用户自己复制
+    note($('#spotify-msg'), '已选中，按 Ctrl+C 复制');
+  }
+});
 
 // ---- service worker ----
 if ('serviceWorker' in navigator) {

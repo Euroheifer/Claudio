@@ -4,12 +4,16 @@
 //   登录拿到的 cookie 落库，重启不丢
 //
 // 公开函数：
-//   search / songUrl / lyric / recommend / resolve / resolveMany
+//   search / songUrl / lyric / recommend
 //   loginQrKey / loginQrCreate / loginQrCheck / loginStatus / logout
 //   getCookie / setCookie / clearCookie / status
 
 import nm from 'NeteaseCloudMusicApi';
-import * as state from './state.js';
+import * as state from '../state.js';
+
+export const id = 'ncm';
+export const label = '网易云';
+export const ready = () => true; // 不登录也能搜
 
 const ENV_COOKIE = process.env.NCM_COOKIE || '';
 
@@ -104,6 +108,7 @@ export async function search(keywords, { limit = 10 } = {}) {
   if (r.status !== 200) throw new Error(`ncm.search status ${r.status}`);
   const songs = r.body?.result?.songs ?? [];
   return songs.map(s => ({
+    source: id,
     id: s.id,
     name: s.name,
     artists: (s.artists ?? []).map(a => a.name),
@@ -112,12 +117,12 @@ export async function search(keywords, { limit = 10 } = {}) {
   }));
 }
 
-export async function songUrl(id, { level = 'standard' } = {}) {
-  const r = await call(nm.song_url_v1, { id: String(id), level });
+export async function songUrl(songId, { level = 'standard' } = {}) {
+  const r = await call(nm.song_url_v1, { id: String(songId), level });
   if (r.status !== 200) throw new Error(`ncm.song_url status ${r.status}`);
   const d = r.body?.data?.[0];
   return {
-    id,
+    id: songId,
     url: d?.url ?? null,
     br: d?.br ?? 0,
     size: d?.size ?? 0,
@@ -127,8 +132,8 @@ export async function songUrl(id, { level = 'standard' } = {}) {
   };
 }
 
-export async function lyric(id) {
-  const r = await call(nm.lyric, { id: String(id) });
+export async function lyric(songId) {
+  const r = await call(nm.lyric, { id: String(songId) });
   if (r.status !== 200) throw new Error(`ncm.lyric status ${r.status}`);
   return {
     lrc: r.body?.lrc?.lyric ?? '',
@@ -159,22 +164,4 @@ export async function recommend({ limit = 30 } = {}) {
     name: p.name,
     picUrl: p.picUrl,
   }));
-}
-
-// 一首的结果：matched / no-match（真的没有）/ error（没查成，比如连不上网易云）
-export async function resolve(query) {
-  const q = String(query ?? '').trim();
-  if (!q) return { query, status: 'no-match' };
-  try {
-    const [top] = await search(q, { limit: 3 });
-    return top ? { query, ...top, status: 'matched' } : { query, status: 'no-match' };
-  } catch (e) {
-    return { query, status: 'error', error: e.message };
-  }
-}
-
-export async function resolveMany(queries) {
-  const out = [];
-  for (const q of queries) out.push(await resolve(q));
-  return out;
 }

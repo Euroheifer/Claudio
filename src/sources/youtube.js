@@ -1,0 +1,147 @@
+// YouTube：搜索走 Data API v3，播放由浏览器里的官方 IFrame 播放器负责
+import express from 'express';
+import * as config from '../config.js';
+import * as state from '../state.js';
+
+export const id = 'youtube';
+export const label = 'YouTube';
+export const router = express.Router();   // 挂在 /api/youtube
+
+export const ready = () => Boolean(config.get('youtubeApiKey'));
+
+const API_BASE = process.env.YOUTUBE_API_BASE || 'https://www.googleapis.com/youtube/v3';
+const TIMEOUT_MS = Number(process.env.YOUTUBE_TIMEOUT_MS) || 8000;
+const FETCH_COUNT = 20; // 取多取少都算一次配额；多取一些，过滤后还够用
+
+const HOUR = 3600_000;
+const CACHE_MAX = 200;
+
+const words = s => s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+
+// ---- API ----
+
+// 只用自己写的文案：原始错误可能带着含 key 的 URL
+function explain(status, error) {
+  const reasons = [...(error?.errors ?? []), ...(error?.details ?? [])].map(e => e.reason);
+  const has = (...names) => names.some(n => reasons.includes(n));
+  const message = String(error?.message ?? '');
+
+  if (has('keyInvalid', 'keyExpired', 'API_KEY_INVALID') || /API key (not valid|expired)/i.test(message)) {
+    return 'API key 不对或已失效，去 Settings 里检查';
+  }
+  if (has('accessNotConfigured', 'SERVICE_DISABLED')) {
+    return '这个 key 所在的 Google Cloud 项目还没启用 YouTube Data API v3，启用后等几分钟再试';
+  }
+  if (has('ipRefererBlocked') || reasons.some(r => /^API_KEY_\w+_BLOCKED$/.test(r))) {
+    return '这个 API key 的使用限制挡住了请求，去 Google Cloud 里放开 YouTube Data API v3';
+  }
+  if (has('quotaExceeded', 'dailyLimitExceeded') || /per day/i.test(message)) {
+    return '今天的搜索次数用完了，太平洋时间午夜重置';
+  }
+  if (status === 429 || has('rateLimitExceeded', 'userRateLimitExceeded')) {
+    return '请求太频繁，稍等一会儿再试';
+  }
+  return `服务返回错误 ${status}`;
+}
+
+async function call(method, params) {
+  let res, body;
+  try {
+    const qs = new URLSearchParams({ ...params, key: config.get('youtubeApiKey') });
+    res = await fetch(`${API_BASE}/${method}?${qs}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    body = await res.json().catch(e => {
+      if (res.ok || e.name === 'TimeoutError') throw e;
+      return null; // 出错时不一定是 JSON，有状态码就够了
+    });
+  } catch (e) {
+    throw new Error(e.name === 'TimeoutError'
+      ? '连接超时，检查网络或代理'
+      : '连不上，检查网络或代理');
+  }
+  if (!res.ok) throw new Error(explain(res.status, body?.error));
+  return body.items ?? [];
+}
+
+// ---- 转成 Track ----
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+const decode = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ENTITIES[e]);
+
+// PT1H2M3S → 毫秒；直播是 P0D → 0
+function parseDuration(iso) {
+  const [, d, h, m, s] = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso ?? '') ?? [];
+  return (((+d || 0) * 24 + (+h || 0)) * 60 + (+m || 0)) * 60_000 + (+s || 0) * 1000;
+}
+
+const toTrack = (videoId, name, channel, duration) => ({
+  source: id,
+  id: `youtube:${videoId}`,
+  name,
+  artists: [channel.replace(/ - Topic$/, '')],
+  album: null,
+  duration,
+});
+
+// 有年龄限制的视频在外站的播放器里放不了
+const playable = v => v.status?.embeddable
+  && v.snippet.liveBroadcastContent === 'none'
+  && v.contentDetails?.contentRating?.ytRating !== 'ytAgeRestricted'
+  && parseDuration(v.contentDetails?.duration) > 0;
+
+// 基本保持 YouTube 的相关度顺序，只动两种：
+// - 「歌名 歌手」正好对上的 Topic 频道（唱片公司发的原版音频）提前
+// - 一小时循环之类的放最后，除非就是要找这个
+const LOOP = /\d+\s*(hours?|hrs?|小时)|\bloop(ed)?\b|循环/i;
+function rank(videos, query) {
+  const wanted = words(query).sort().join(' ');
+  const score = ({ snippet: { title, channelTitle } }) => {
+    if (LOOP.test(title) && !LOOP.test(query)) return 1;
+    const artist = channelTitle.replace(/ - Topic$/, '');
+    return artist !== channelTitle && words(`${title} ${artist}`).sort().join(' ') === wanted ? -1 : 0;
+  };
+  return videos.sort((a, b) => score(a) - score(b));
+}
+
+// ---- 搜索 ----
+
+// search.list 默认一天只有 100 次，搜过的存下来；条数封顶，prefs 不会一直变大
+// 用数组不用对象：对象会把 "1989" 这样的 key 排到最前，先进先出就乱了
+const loadCache = () => (state.getPref('youtube_cache') ?? []).filter(e => e.until > Date.now());
+
+function remember(key, tracks, ttl) {
+  const rest = loadCache().filter(e => e.key !== key);
+  state.setPref('youtube_cache', [...rest, { key, tracks, until: Date.now() + ttl }].slice(-CACHE_MAX));
+  return tracks;
+}
+
+async function lookup(query, key) {
+  const found = (await call('search', {
+    part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true',
+    maxResults: FETCH_COUNT, q: query,
+  })).filter(i => i.id?.videoId && i.snippet.liveBroadcastContent === 'none');
+  // 刚发的歌可能明天就搜得到，「没有」不要记太久
+  if (!found.length) return remember(key, [], 24 * HOUR);
+
+  let details;
+  try {
+    details = await call('videos', {
+      part: 'contentDetails,snippet,status', id: found.map(i => i.id.videoId).join(','),
+    });
+  } catch {
+    // 歌已经找到了，只是不知道时长：照样能放。短暂记住，免得重试又花一次搜索
+    return remember(key, found.map(({ id: { videoId }, snippet }) =>
+      toTrack(videoId, decode(snippet.title), decode(snippet.channelTitle), null)), HOUR);
+  }
+  const byId = new Map(details.map(v => [v.id, v]));
+  const videos = found.map(i => byId.get(i.id.videoId)).filter(v => v && playable(v));
+  const tracks = rank(videos, query).map(v =>
+    toTrack(v.id, v.snippet.title, v.snippet.channelTitle, parseDuration(v.contentDetails.duration)));
+  return remember(key, tracks, (tracks.length ? 7 * 24 : 24) * HOUR);
+}
+
+export async function search(query, { limit = 10 } = {}) {
+  const key = query.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  if (!key) return [];
+  const cached = loadCache().find(e => e.key === key);
+  return (cached?.tracks ?? await lookup(query, key)).slice(0, limit);
+}

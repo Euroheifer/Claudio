@@ -1,6 +1,6 @@
 import { askClaude } from './claude.js';
 import { buildSystemPrompt } from './context.js';
-import * as ncm from './ncm.js';
+import * as sources from './sources/index.js';
 
 const CMD_PATTERNS = [
   { re: /^(下一首|跳过|next|skip)\s*$/i,        action: 'next'   },
@@ -18,6 +18,10 @@ const MUSIC_PREFIXES = [
   { re: /^play\s+/i,     autoplay: true  },
 ];
 
+// 「来一首 youtube: lofi」只在指定的来源里找
+const SOURCE_PREFIX = /^(网易云|youtube|油管|spotify)\s*[:：]\s*/i;
+const SOURCE_ALIAS = { 网易云: 'ncm', youtube: 'youtube', 油管: 'youtube', spotify: 'spotify' };
+
 export async function route(message, ctx = {}) {
   const text = String(message ?? '').trim();
   if (!text) return { kind: 'noop' };
@@ -28,9 +32,11 @@ export async function route(message, ctx = {}) {
 
   for (const { re, autoplay } of MUSIC_PREFIXES) {
     if (re.test(text)) {
-      const query = text.replace(re, '').trim();
+      const wanted = text.replace(re, '').trim();
+      const only = SOURCE_ALIAS[SOURCE_PREFIX.exec(wanted)?.[1].toLowerCase()];
+      const query = wanted.replace(SOURCE_PREFIX, '');
       try {
-        const hits = await ncm.search(query, { limit: 5 });
+        const hits = await sources.search(query, { limit: 5, only });
         return { kind: 'music', query, autoplay, hits };
       } catch (e) {
         return { kind: 'music', query, autoplay, hits: [], error: e.message };

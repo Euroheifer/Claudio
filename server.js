@@ -8,39 +8,46 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { Readable, pipeline } from 'node:stream';
-import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import * as state from './src/state.js';
 import { route } from './src/router.js';
 import { readUserCorpus } from './src/context.js';
 import * as scheduler from './src/scheduler.js';
 import * as tts from './src/tts.js';
-import * as ncm from './src/ncm.js';
+import * as config from './src/config.js';
+import { allowed, isLocal } from './src/guard.js';
+import * as sources from './src/sources/index.js';
+import * as ncm from './src/sources/ncm.js';
 import { localDay } from './src/time.js';
-
-const ROOT = path.dirname(fileURLToPath(import.meta.url));
+import { APP_ROOT, DATA_DIR } from './src/paths.js';
 
 state.init();
 
 // 首次启动从 user/*.example.* 复制出 user/*.*（如果还没有）
 (function bootstrapUserCorpus() {
-  const userDir = path.join(ROOT, 'user');
-  if (!fs.existsSync(userDir)) return;
-  for (const f of fs.readdirSync(userDir)) {
+  const examples = path.join(APP_ROOT, 'user');
+  const userDir = path.join(DATA_DIR, 'user');
+  if (!fs.existsSync(examples)) return;
+  fs.mkdirSync(userDir, { recursive: true });
+  for (const f of fs.readdirSync(examples)) {
     if (!f.includes('.example.')) continue;
     const real = f.replace('.example.', '.');
     const realPath = path.join(userDir, real);
     if (!fs.existsSync(realPath)) {
-      fs.copyFileSync(path.join(userDir, f), realPath);
+      fs.copyFileSync(path.join(examples, f), realPath);
       console.log(`[init] created user/${real} from example`);
     }
   }
 })();
 
 const app = express();
+app.use((req, res, next) => {
+  if (allowed(req)) return next();
+  res.status(403).json({ error: '拒绝：请求来自别的网站' });
+});
 app.use(express.json({ limit: '256kb' }));
-app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'] }));
-app.use('/tts', express.static(path.join(ROOT, 'cache/tts')));
+app.use(express.static(path.join(APP_ROOT, 'public'), { extensions: ['html'] }));
+app.use('/tts', express.static(path.join(DATA_DIR, 'cache/tts')));
 
 app.post('/api/chat', async (req, res) => {
   const { message } = req.body ?? {};
@@ -72,13 +79,14 @@ app.get('/api/now', (_req, res) => {
 
 // 客户端真正开始播一首歌时上报：更新「现在在播」，并记入播放历史（DJ 的记忆）
 app.post('/api/plays', (req, res) => {
-  const { id, name, artists } = req.body ?? {};
+  const { id, name, artists, source = 'ncm' } = req.body ?? {};
   if (!id || typeof name !== 'string' || !name) {
     return res.status(400).json({ error: 'id and name required' });
   }
+  if (!Object.hasOwn(sources.all, source)) return res.status(400).json({ error: 'unknown source' });
   const artist = Array.isArray(artists) ? artists.join(' / ') : '';
-  const track = { id, title: name, artist };
-  state.addPlay({ song_id: String(id), title: name, artist, source: 'ncm' });
+  const track = { id, title: name, artist, source };
+  state.addPlay({ song_id: String(id), title: name, artist, source });
   state.setPref('now_playing', track);
   broadcast({ type: 'now', track });
   res.json({ ok: true });
@@ -99,6 +107,27 @@ app.get('/api/plan/today', (_req, res) => {
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, uptime: process.uptime(), tts: tts.engineInfo() });
 });
+
+// ---- 设置 / 音乐来源 ----
+app.get('/api/settings', (_req, res) => {
+  res.json({ settings: config.view(), ready: sources.active().map(s => s.id) });
+});
+
+app.put('/api/settings', (req, res) => {
+  // claudeBin 会被当成程序执行，只有坐在这台电脑前的人能改
+  if (!isLocal(req)) {
+    return res.status(403).json({ error: '设置只能在运行 Claudio 的电脑上改' });
+  }
+  try {
+    config.update(req.body);
+    res.json({ settings: config.view(), ready: sources.active().map(s => s.id) });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.use('/api/youtube', sources.all.youtube.router);
+app.use('/api/spotify', sources.all.spotify.router);
 
 // ---- NCM ----
 app.get('/api/ncm/status', async (_req, res) => {
@@ -216,7 +245,7 @@ app.post('/api/queue/resolve', async (req, res) => {
   const { queries } = req.body ?? {};
   if (!Array.isArray(queries)) return res.status(400).json({ error: 'queries[] required' });
   try {
-    const items = await ncm.resolveMany(queries);
+    const items = await sources.resolveMany(queries);
     state.setPref('queue', items);
     broadcast({ type: 'queue', items });
     res.json({ items });
@@ -267,7 +296,7 @@ app.post('/api/hook/calendar', async (req, res) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/stream' });
+const wss = new WebSocketServer({ server, path: '/stream', verifyClient: ({ req }) => allowed(req) });
 const clients = new Set();
 
 wss.on('connection', ws => {
@@ -304,7 +333,7 @@ function enqueueNext(query, song) {
 async function resolveAndBroadcastQueue(queries) {
   try {
     state.setPref('queue', []); // 解析期间 /api/next 不能再返回旧队列
-    const items = await ncm.resolveMany(queries);
+    const items = await sources.resolveMany(queries);
     state.setPref('queue', items);
     broadcast({ type: 'queue', items });
   } catch (e) {
@@ -313,7 +342,7 @@ async function resolveAndBroadcastQueue(queries) {
 }
 
 const PORT = process.env.PORT ?? 8080;
-server.listen(PORT, () => {
+server.listen(PORT, process.env.HOST, () => {
   console.log(`Claudio listening on http://localhost:${PORT}`);
 });
 
@@ -327,3 +356,6 @@ const shutdown = () => {
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+// 桌面版启动器（desktop/launcher.js）靠它们知道窗口还在不在、怎么收尾
+export { server, clients, shutdown };

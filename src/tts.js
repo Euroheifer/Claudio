@@ -1,6 +1,6 @@
 // TTS pipeline
 // - 优先 Fish Audio（设置 FISH_API_KEY 启用）
-// - 回退 macOS `say` + `afconvert`（开发本地能听见声音）
+// - 回退系统自带的语音：macOS `say` + `afconvert`，Windows System.Speech
 // - 文件按 hash 缓存到 cache/tts/<hash>.<ext>
 // - 缓存命中跨重启复用；切换 engine/voice 会自动失效（key 含在 hash 里）
 
@@ -9,17 +9,30 @@ import fs from 'node:fs/promises';
 import { existsSync, mkdirSync } from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import * as config from './config.js';
+import { DATA_DIR } from './paths.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CACHE_DIR = path.join(ROOT, 'cache/tts');
+const CACHE_DIR = path.join(DATA_DIR, 'cache/tts');
 
-const FISH_API_KEY = process.env.FISH_API_KEY;
-const FISH_VOICE_ID = process.env.FISH_VOICE_ID;
 const FISH_ENDPOINT = process.env.FISH_ENDPOINT ?? 'https://api.fish.audio/v1/tts';
 const SAY_VOICE = process.env.SAY_VOICE ?? 'Tingting'; // macOS 中文女声
 
 mkdirSync(CACHE_DIR, { recursive: true });
+
+// 路径走环境变量、文字走 UTF-8 文件：不拼进命令，也不受控制台代码页影响。
+// 退出码 3 = 要念中文但没装中文语音（用英文语音念出来是一片空白）
+const WINDOWS_SPEECH = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$text = [IO.File]::ReadAllText($env:CLAUDIO_TTS_TEXT, [Text.Encoding]::UTF8)
+$speech = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$voices = @($speech.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo })
+$voice = @($voices | Where-Object { $_.Culture.Name -eq 'zh-CN' }) + @($voices | Where-Object { $_.Culture.Name -like 'zh*' }) | Select-Object -First 1
+if ($voice) { $speech.SelectVoice($voice.Name) } elseif ($text -match '[\\u4e00-\\u9fff]') { exit 3 }
+$speech.SetOutputToWaveFile($env:CLAUDIO_TTS_OUT)
+$speech.Speak($text)
+$speech.Dispose()
+`;
 
 const EXT_MIME = {
   mp3: 'audio/mpeg',
@@ -29,11 +42,14 @@ const EXT_MIME = {
 };
 
 export function engineInfo() {
-  if (FISH_API_KEY) {
-    return { engine: 'fish', voice: FISH_VOICE_ID ?? '(default)' };
+  if (config.get('fishApiKey')) {
+    return { engine: 'fish', voice: config.get('fishVoiceId') || '(default)' };
   }
   if (existsSync('/usr/bin/say')) {
     return { engine: 'macos-say', voice: SAY_VOICE };
+  }
+  if (process.platform === 'win32') {
+    return { engine: 'windows-speech', voice: 'zh-CN' };
   }
   return { engine: 'none', voice: null };
 }
@@ -67,20 +83,21 @@ export async function synthesize(text) {
   }
 
   // fresh
-  if (FISH_API_KEY) return synthFish(clean, hash);
+  if (config.get('fishApiKey')) return synthFish(clean, hash);
   if (existsSync('/usr/bin/say')) return synthMacSay(clean, hash);
-  throw new Error('no TTS engine available (set FISH_API_KEY or run on macOS)');
+  if (process.platform === 'win32') return synthWindows(clean, hash);
+  throw new Error('这台电脑没有能用的语音，在 Settings 里填上 Fish Audio 的 key 就行');
 }
 
 async function synthFish(text, hash) {
   const file = path.join(CACHE_DIR, `${hash}.mp3`);
   const body = { text, format: 'mp3' };
-  if (FISH_VOICE_ID) body.reference_id = FISH_VOICE_ID;
+  if (config.get('fishVoiceId')) body.reference_id = config.get('fishVoiceId');
 
   const res = await fetch(FISH_ENDPOINT, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${FISH_API_KEY}`,
+      'Authorization': `Bearer ${config.get('fishApiKey')}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
@@ -130,15 +147,46 @@ async function synthMacSay(text, hash) {
   }
 }
 
-function runCmd(cmd, args) {
+async function synthWindows(text, hash) {
+  const file = path.join(CACHE_DIR, `${hash}.wav`);
+  const input = path.join(CACHE_DIR, `${hash}.txt`);
+  const part = path.join(CACHE_DIR, `${hash}.part`); // 念到一半失败的文件不能进缓存
+  await fs.writeFile(input, text);
+  try {
+    await runCmd(
+      path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(WINDOWS_SPEECH, 'utf16le').toString('base64')],
+      { ...process.env, CLAUDIO_TTS_TEXT: input, CLAUDIO_TTS_OUT: part },
+    );
+    if (!existsSync(part)) throw new Error('Windows 自带的语音没有出声，可以在 Settings 里改用 Fish Audio');
+    await fs.rename(part, file);
+  } catch (e) {
+    await fs.rm(part, { force: true });
+    if (e.code !== 3) throw e;
+    throw new Error('这台电脑没有中文语音：在 Windows 设置 → 时间和语言 → 语音 里添加中文，或者在 Settings 里填 Fish Audio key');
+  } finally {
+    await fs.rm(input, { force: true });
+  }
+  const stat = await fs.stat(file);
+  return {
+    hash, file,
+    url: `/tts/${hash}.wav`,
+    mime: 'audio/wav',
+    engine: 'windows-speech',
+    cached: false,
+    bytes: stat.size,
+  };
+}
+
+function runCmd(cmd, args, env = process.env) {
   return new Promise((resolve, reject) => {
-    const cp = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const cp = spawn(cmd, args, { env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let err = '';
     cp.stderr.on('data', d => { err += d; });
     cp.on('error', reject);
     cp.on('close', code => {
       if (code === 0) resolve();
-      else reject(new Error(`${cmd} exited ${code}: ${err.slice(0, 200)}`));
+      else reject(Object.assign(new Error(`${cmd} exited ${code}: ${err.slice(0, 200)}`), { code }));
     });
   });
 }

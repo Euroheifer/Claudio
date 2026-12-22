@@ -8,7 +8,36 @@
 
 施工图（截图给 Claude Code 看的那张）描述了完整意图，本仓库是它的实现。
 
-## 五分钟跑起来
+## Windows：双击就能用
+
+拿到 `Claudio.exe` 后双击，不用装 Node。窗口用系统自带的 Edge 打开，关掉窗口程序就退出。
+
+1. 先装好 [Claude Code](https://claude.com/claude-code)，在终端里运行一次 `claude` 完成登录（DJ 靠它说话、选歌）
+2. exe 没有代码签名，第一次打开 Windows 可能会拦：点「更多信息」→「仍要运行」
+3. 到 Settings 里连接音乐来源（见下）
+
+数据、日志和你的口味语料都在 `%LOCALAPPDATA%\Claudio`（语料在里面的 `user` 文件夹）。YouTube / Spotify 的请求会跟随 Windows 的系统代理（不支持 PAC 脚本）。
+
+自己打包（任何系统都行，产物在 `dist/Claudio.exe`）：
+
+```bash
+npm install
+npm run build:exe
+```
+
+## 音乐来源
+
+在 Settings 里开关、排优先级：按顺序找歌，前一个没有就找下一个。也可以点名：「来一首 youtube: lofi」。
+
+| 来源 | 需要什么 |
+|---|---|
+| 网易云 | 不登录也能搜；扫码登录后能放的歌更多 |
+| YouTube | 自己的 API key：在 Google Cloud 建项目 → 启用 YouTube Data API v3 → 创建 API key。默认每天约 100 次新搜索，搜过的会缓存 |
+| Spotify | Premium 账号 + 自己的 Client ID：在 [开发者后台](https://developer.spotify.com/dashboard) 建应用，勾选 Web API 和 Web Playback SDK，Redirect URI 填 Settings 里显示的那个 |
+
+YouTube 用官方播放器播放，画面会一直露着；Spotify 只能在运行 Claudio 的那台电脑上放。
+
+## 从源码跑
 
 ```bash
 git clone https://github.com/Euroheifer/Claudio.git claudio
@@ -19,9 +48,9 @@ node server.js          # npm start 也行
 ```
 
 依赖：
-- Node 22+
+- Node 22.13+
 - `claude` CLI（Max 订阅已登录）—— `which claude` 能找到即可
-- macOS（dev TTS 用系统自带的 `say` + `afconvert`；不想用就给 `FISH_API_KEY`）
+- 语音播报：macOS 和 Windows 用系统自带的，其他系统给 `FISH_API_KEY`
 
 ## 填用户语料
 
@@ -42,10 +71,12 @@ node server.js          # npm start 也行
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` | 8080 | HTTP 端口 |
+| `PORT` | 8080 | HTTP 端口（exe 固定用 8787，被占了才换） |
+| `HOST` | 全部网卡 | `=127.0.0.1` 只给本机用 |
+| `YOUTUBE_API_KEY` / `SPOTIFY_CLIENT_ID` | — | 也可以在 Settings 里填，Settings 优先 |
 | `CLAUDE_BIN` | `claude` | claude 可执行路径 |
 | `SCHEDULER_DISABLED` | — | `=1` 关自动节律（手动 fire 仍可用） |
-| `FISH_API_KEY` | — | 给了就走 Fish Audio TTS，否则回退 macOS `say` |
+| `FISH_API_KEY` | — | 给了就走 Fish Audio TTS，否则用系统自带的语音 |
 | `FISH_VOICE_ID` | — | Fish 声音 reference id |
 | `FISH_ENDPOINT` | `https://api.fish.audio/v1/tts` | |
 | `SAY_VOICE` | `Tingting` | macOS `say` 用的中文女声 |
@@ -126,9 +157,14 @@ claudio/
 │   ├── context.js        6 片拼 system prompt
 │   ├── router.js         cmd / music / claude 三向分流
 │   ├── scheduler.js      节律调度 + manual fire
-│   ├── tts.js            Fish + macOS say 双引擎 + hash 缓存
-│   └── ncm.js            NeteaseCloudMusicApi 进程内包装
+│   ├── guard.js          挡别的网站和局域网的请求
+│   ├── tts.js            Fish + 系统语音（macOS / Windows） + hash 缓存
+│   ├── config.js         设置（设置页 > 环境变量 > 默认）
+│   ├── paths.js          资源目录 / 数据目录
+│   └── sources/          音乐来源：index（按优先级找歌）· ncm · youtube · spotify
 ├── public/                PWA（HTML / CSS / JS / SW / manifest）
+├── design/background.html 背景图的源文件（画出 public/bg.webp）
+├── desktop/               Windows exe 的启动器和打包脚本
 ├── prompts/dj-persona.md  DJ 人设
 ├── user/                  用户语料（你自己填）
 ├── cache/tts/             TTS 缓存
@@ -141,8 +177,11 @@ Claudio 调用以下外部服务，使用时请自行确认你遵守它们各自
 
 - **Anthropic Claude**（通过 `claude` CLI）—— 你需自己拥有 Max 订阅或 Anthropic API 凭据
 - **NeteaseCloudMusicApi**（非官方第三方包）—— 间接调用网易云音乐 API，仅供个人非商业使用
+- **YouTube Data API / IFrame 播放器**（可选）—— 自带 API key，遵守 YouTube 服务条款
+- **Spotify Web API / Web Playback SDK**（可选）—— 自带 Client ID，需要 Premium，仅限个人非商业使用
 - **Fish Audio**（可选 TTS）—— 自带 API key
-- **Google Fonts**（PWA 字体）—— 在线加载
+
+界面字体 Chakra Petch、Mr Dafoe 随仓库分发（`public/fonts/`，SIL OFL 1.1），不依赖在线字体服务。
 
 本项目是个人玩具，没有任何商业用途，作者对使用结果不负责。
 
