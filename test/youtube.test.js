@@ -18,7 +18,8 @@ const apiError = (status, reason, message, details) => ({
 });
 
 // 冒充 Data API：videos 是库里的视频；fail.search / fail.videos 让对应的接口出错
-async function startYouTube(t, { videos = [], sources = ['youtube'] } = {}) {
+// timeout 平时用正常的长度：太短的话机器卡一下就算超时，测试会偶尔失败
+async function startYouTube(t, { videos = [], sources = ['youtube'], timeout = 8000 } = {}) {
   const yt = { videos, fail: {}, calls: [] };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -43,7 +44,7 @@ async function startYouTube(t, { videos = [], sources = ['youtube'] } = {}) {
   t.after(() => { server.closeAllConnections(); server.close(); });
 
   process.env.YOUTUBE_API_BASE = `http://127.0.0.1:${server.address().port}`;
-  process.env.YOUTUBE_TIMEOUT_MS = '300';
+  process.env.YOUTUBE_TIMEOUT_MS = String(timeout);
   const app = await startApp(t);
   let log = '';
   for (const s of [app.proc.stdout, app.proc.stderr]) s.on('data', d => { log += d; });
@@ -167,7 +168,6 @@ test('youtube: each failure is explained, is not cached, and never shows the key
     [{ status: 503, body: `<html>${KEY}` }, /错误 503/],
     [{ status: 200, body: '<html>login</html>' }, /连不上/],
     ['drop', /连不上/],
-    ['hang', /超时/],
   ];
   for (const [fail, expected] of cases) {
     yt.fail.search = fail;
@@ -178,6 +178,12 @@ test('youtube: each failure is explained, is not cached, and never shows the key
   yt.fail = {};
   assert.equal((await yt.find('yellow')).hits.length, 1);
   assert.doesNotMatch(yt.log(), /very-secret/);
+});
+
+test('youtube: no answer at all is explained as a timeout', async t => {
+  const yt = await startYouTube(t, { timeout: 300 });
+  yt.fail.search = 'hang';
+  assert.match((await yt.find('yellow')).error, /超时/);
 });
 
 test('youtube: picks up what NetEase does not have', async t => {
