@@ -8,6 +8,10 @@ export const isLocal = req => LOOPBACK.test(req.socket.remoteAddress) && localHo
 // 浏览器发的请求带 Origin；webhook 和命令行不带，放行
 export const sameOrigin = ({ headers: { origin, host } }) => !origin || origin === `http://${host}` || origin === `https://${host}`;
 
+// <img> 之类的请求不带 Origin，但浏览器会说明是从哪来的。只有 Spotify 登录要跨站跳转
+const crossSite = ({ url, headers }) => ['cross-site', 'same-site'].includes(headers['sec-fetch-site'])
+  && /^\/(api|stream)\b/.test(url) && !/^\/api\/spotify\/(login|callback)\b/.test(url);
+
 // 只监听本机时（exe），Host 也必须是本机
 const localOnly = process.env.HOST === '127.0.0.1';
-export const allowed = req => sameOrigin(req) && (!localOnly || localHost(req));
+export const allowed = req => sameOrigin(req) && !crossSite(req) && (!localOnly || localHost(req));

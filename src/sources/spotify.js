@@ -165,7 +165,7 @@ async function play({ deviceId, uri, positionMs }) {
       });
     } catch (e) {
       if (e.status !== 404) throw e;
-      if (i === DEVICE_RETRIES.length) throw fail(404, 'Spotify 还没认出这个播放器，刷新页面再试');
+      if (i === DEVICE_RETRIES.length) throw fail(404, 'Spotify 不认识这个播放器，再点一次试试');
     }
     // SDK 刚就绪时，Spotify 那边要过一会儿才认得这个设备
     await sleep(DEVICE_RETRIES[i]);

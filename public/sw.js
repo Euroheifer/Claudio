@@ -22,16 +22,18 @@ self.addEventListener('fetch', e => {
   if (/^\/(api|tts)\//.test(url.pathname) || url.pathname === '/stream') return;
   if (e.request.method !== 'GET') return;
 
+  // 先问服务器：它就在本机，很快，而且程序更新后马上能看到新界面。连不上才用缓存
   e.respondWith(
-    caches.match(e.request).then(hit => {
+    fetch(e.request).then(res => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(VERSION).then(c => c.put(e.request, copy));
+      }
+      return res;
+    }).catch(async err => {
+      const hit = await caches.match(e.request);
       if (hit) return hit;
-      return fetch(e.request).then(res => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(VERSION).then(c => c.put(e.request, copy));
-        }
-        return res;
-      }).catch(() => hit);
+      throw err;
     })
   );
 });

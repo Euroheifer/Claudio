@@ -45,3 +45,12 @@ test('the app itself and webhooks without an Origin still work', async t => {
   assert.equal(await request(app, 'PUT', '/api/settings', { Origin: app.base }, { sources: ['ncm'] }), 200);
   assert.equal(await request(app, 'POST', '/api/hook/calendar', { Host: 'claudio.lan' }, {}), 400);
 });
+
+test('another website cannot trigger the API through an image, but Spotify may come back', async t => {
+  const app = await startApp(t);
+  const headers = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'image' };
+  assert.equal(await request(app, 'GET', '/api/ncm/login/check?key=k', headers), 403);
+  assert.equal(await request(app, 'GET', '/', headers), 200);
+  // 400：放行到了登录处理，只是 state 不对
+  assert.equal(await request(app, 'GET', '/api/spotify/callback?state=x', { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'document' }), 400);
+});

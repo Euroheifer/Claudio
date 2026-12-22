@@ -86,7 +86,7 @@ export async function synthesize(text) {
   if (config.get('fishApiKey')) return synthFish(clean, hash);
   if (existsSync('/usr/bin/say')) return synthMacSay(clean, hash);
   if (process.platform === 'win32') return synthWindows(clean, hash);
-  throw new Error('no TTS engine available (set FISH_API_KEY or run on macOS / Windows)');
+  throw new Error('这台电脑没有能用的语音，在 Settings 里填上 Fish Audio 的 key 就行');
 }
 
 async function synthFish(text, hash) {

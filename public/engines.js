@@ -169,7 +169,8 @@ class YouTubeEngine extends Engine {
   #player = null;
   #inPlayer = null;  // 已经交给播放器的那首
   #from = 0;
-  #hold = false;     // 加载途中按了暂停
+  #asked = false;    // 这首已经叫播放器放了
+  #hold = false;     // 叫它放了，还没出声就按了暂停
   #alive = false;    // 交给播放器之后它有没有过反应
 
   // host 必须一直看得见、不能被挡住，这是 YouTube 的使用条款
@@ -189,7 +190,7 @@ class YouTubeEngine extends Engine {
     }
     this.begin(track);
     this.#from = position;
-    this.#hold = false;
+    this.#hold = this.#asked = false;
     // 紧接着就 play() 的话由它加载；没有的话（暂停中换歌）先把画面换过来
     const mine = this.track;
     queueMicrotask(() => {
@@ -214,6 +215,7 @@ class YouTubeEngine extends Engine {
     }
     if (this.track !== track || !this.wanted) return;
     this.#alive = false;
+    this.#asked = true;
     if (this.#inPlayer === track) {
       this.#player.playVideo();
     } else {
@@ -230,7 +232,7 @@ class YouTubeEngine extends Engine {
     this.wanted = false;
     this.watch(null);
     if (!this.track) return;
-    this.#hold = !this.started;
+    if (!this.started && this.#asked) this.#hold = true; // 没叫它放过，就没有要拦的
     if (this.#inPlayer === this.track) this.#player?.pauseVideo();
   }
 
@@ -242,8 +244,11 @@ class YouTubeEngine extends Engine {
   }
 
   seek(sec) {
-    if (this.started) this.#player.seekTo(sec, true);
-    else this.#from = sec;
+    if (this.started) return this.#player.seekTo(sec, true);
+    this.#from = sec;
+    // 已经按旧位置放进播放器了，按新位置再放一次
+    if (!this.#player) this.#inPlayer = null;
+    else if (this.#inPlayer === this.track) this.#player[this.wanted ? 'loadVideoById' : 'cueVideoById']({ videoId: videoId(this.track), startSeconds: sec });
   }
 
   applyVolume() {
@@ -301,7 +306,7 @@ class YouTubeEngine extends Engine {
     this.#alive = true;
     if (state === YT_STATE.PLAYING) {
       if (this.#hold) {
-        this.#hold = false;
+        this.#hold = this.#asked = false;
         this.#player.pauseVideo();
         return;
       }
@@ -310,7 +315,7 @@ class YouTubeEngine extends Engine {
       this.setSounding(true);
       this.emit('playing');
     } else if (state === YT_STATE.PAUSED) {
-      this.#hold = false;
+      this.#hold = this.#asked = false;
       if (!this.started) return;
       this.wanted = false;
       this.setSounding(false);
@@ -398,7 +403,7 @@ class SpotifyEngine extends Engine {
     this.wanted = false;
     this.watch(null);
     this.setSounding(false);
-    if (this.started) this.#sdkPause();
+    if (this.track) this.#sdkPause(); // 还没轮到这首时，响着的可能是上一首
   }
 
   stop() {
@@ -435,8 +440,18 @@ class SpotifyEngine extends Engine {
   async #token() {
     const r = await fetch('/api/spotify/token').catch(() => { throw failure('连不上 Claudio 服务', true); });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw failure(body.error ?? `拿不到 Spotify 授权（${r.status}）`, true);
+    if (!r.ok) throw Object.assign(failure(body.error ?? `拿不到 Spotify 授权（${r.status}）`, true), { status: r.status });
     return body.accessToken;
+  }
+
+  // SDK 放着歌也会来要新 token，一时断网别把歌停了；没登录、不许用的话重试也没用
+  async #tokenWithRetry() {
+    for (const wait of [1000, 3000]) {
+      try { return await this.#token(); }
+      catch (e) { if (e.status < 500) throw e; }
+      await sleep(wait);
+    }
+    return this.#token();
   }
 
   async #create() {
@@ -447,7 +462,7 @@ class SpotifyEngine extends Engine {
     const sdk = new window.Spotify.Player({
       name: 'Claudio',
       volume: this.muted ? 0 : this.volume,
-      getOAuthToken: cb => { this.#token().then(cb, e => this.#drop(sdk, e)); },
+      getOAuthToken: cb => { this.#tokenWithRetry().then(cb, e => this.#drop(sdk, e)); },
     });
     const on = (event, fn) => sdk.addListener(event, arg => { if (this.#sdk === sdk) fn(arg); });
     this.#sdk = sdk;
@@ -511,7 +526,9 @@ class SpotifyEngine extends Engine {
       if (!r.ok) {
         const { error } = await r.json().catch(() => ({}));
         // 400 是这首歌的问题；其它（没 Premium、限流、断网……）换一首也一样
-        throw failure(error ?? `Spotify 返回错误 ${r.status}`, r.status !== 400);
+        const e = failure(error ?? `Spotify 返回错误 ${r.status}`, r.status !== 400);
+        if (r.status === 404) this.#drop(this.#sdk, e); // 设备不认了（比如换了账号），下次重新建一个
+        throw e;
       }
       this.#attached = true;
       if (!this.started && this.wanted) this.watch(() => this.fail(failure('Spotify 一直没开始放')));
@@ -569,6 +586,8 @@ class SpotifyEngine extends Engine {
         this.#finish();
         return;
       }
+      // 连着切歌又按了暂停：前面点的那首这时才开始响
+      if (!s.paused && !this.wanted) { this.#sdkPause(); return; }
       // 刚点的歌被换成了本地区的版本；上一首的旧状态不算
       if (!this.#attached || s.paused || now.uri === this.#before) return;
       this.#versions.set(track.id, now.uri);
@@ -578,6 +597,12 @@ class SpotifyEngine extends Engine {
     if (s.duration) this.#length = s.duration / 1000;
 
     if (!s.paused) {
+      // 账号开着单曲循环：快到头时突然回到开头，算放完了
+      if (this.sounding && this.#length && before > this.#length - 2 && s.position < 2000) {
+        this.#sdkPause();
+        this.#finish();
+        return;
+      }
       this.#base = s.position / 1000;
       this.#stamp = Date.now();
       const first = !this.started;

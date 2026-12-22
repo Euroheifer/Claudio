@@ -539,23 +539,181 @@ test('Spotify status that is refused shows the reason', async t => {
 
 // ---- service worker ----
 
-test('the service worker leaves the API and other sites alone, and ships every script', () => {
+test('the service worker leaves the API and other sites alone, and ships every script', async () => {
   const read = f => fs.readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
   const on = {};
   const context = {
     URL, location: { origin: 'http://localhost:8080' }, console,
     self: { addEventListener: (type, fn) => { on[type] = fn; } },
-    caches: { match: async () => 'cached' },
+    caches: { match: async () => 'cached', open: async () => ({ put() {} }) },
+    fetch: async () => { throw new Error('offline'); },
   };
   vm.runInNewContext(`${read('sw.js')}; this.SHELL = SHELL;`, context);
   const handled = url => {
-    let hit = false;
-    on.fetch({ request: { url, method: 'GET' }, respondWith: () => { hit = true; } });
-    return hit;
+    let answer = null;
+    on.fetch({ request: { url, method: 'GET' }, respondWith: r => { answer = r; } });
+    return answer;
   };
-  assert.equal(handled('http://localhost:8080/app.js'), true);
+  assert.equal(await handled('http://localhost:8080/app.js'), 'cached', 'the cache is there for when the server is not');
+  context.fetch = async () => ({ ok: true, clone() {}, fresh: true });
+  assert.equal((await handled('http://localhost:8080/app.js')).fresh, true, 'otherwise the newest version wins');
   for (const url of [YT_API, SPOTIFY_SDK, 'http://localhost:8080/api/spotify/token', 'http://localhost:8080/tts/a.mp3']) {
-    assert.equal(handled(url), false, url);
+    assert.equal(handled(url), null, url);
   }
   for (const [, src] of read('index.html').matchAll(/<script[^>]+src="([^"]+)"/g)) assert.ok(context.SHELL.includes(src), src);
+});
+
+// ---- 审查时发现的问题 ----
+
+// PUT 要一会儿才到 Spotify，到了才开始响
+function slowSpotify(page, ms) {
+  return { 'PUT /api/spotify/play': async body => {
+    await settle(ms);
+    const ctl = page().window.__spotify;
+    ctl.puts.push(body);
+    ctl.play(body);
+    return { body: { ok: true } };
+  } };
+}
+
+test('switching Spotify songs quickly and then pausing leaves silence', async t => {
+  let p;
+  p = await open(t, [S(1), S(2), S(3)], { api: slowSpotify(() => p, 150) });
+  p.pick(0);
+  await p.on('spotify', 'S1');
+  p.click('#btn-next');
+  await settle(30);
+  p.click('#btn-next');
+  await settle(30);
+  p.click('#btn-play');
+  await settle(20);
+  assert.deepEqual(p.sounding(), [], 'the old song stops at once');
+  await settle(500);
+  assert.equal(p.state(), 'PAUSED');
+  assert.deepEqual(p.sounding(), []);
+  p.click('#btn-play');
+  await p.on('spotify', 'S3');
+});
+
+test('the DJ does not talk over a Spotify song that starts late', async t => {
+  let p;
+  p = await open(t, [S(1), S(2), S(3)], { voice: true, api: slowSpotify(() => p, 200) });
+  p.app.djReplies({ say: '听我说' });
+  p.pick(0);
+  await p.on('spotify', 'S1');
+  p.click('#btn-next');
+  await settle(30);
+  p.click('#btn-next');
+  await p.send('聊聊');
+  await p.speaking();
+  await settle(500);
+  assert.deepEqual(p.sounding(), ['audio']);
+});
+
+test('a Spotify song on repeat still moves on at its end', async t => {
+  const p = await open(t, [S(1), S(2)]);
+  p.pick(0);
+  await p.on('spotify', 'S1');
+  const sdk = p.spotify.player;
+  sdk.put({ ...sdk.state, position: 199_500 });
+  await settle();
+  sdk.put({ ...sdk.state, position: 100 });
+  await p.on('spotify', 'S2');
+});
+
+test('one failed token request does not stop a playing Spotify song', async t => {
+  let down = false;
+  const p = await open(t, [S(1), N(1)], { api: {
+    'GET /api/spotify/token': () => (down ? { status: 504, body: { error: 'x' } } : { body: { accessToken: 'tok', expiresAt: 0 } }),
+  } });
+  p.pick(0);
+  await p.on('spotify', 'S1');
+  down = true;
+  const token = new Promise(r => p.spotify.player.getOAuthToken(r));
+  await settle(100);
+  down = false;
+  assert.equal(await token, 'tok');
+  await p.on('spotify', 'S1');
+});
+
+test('a device Spotify no longer knows is replaced on the next try', async t => {
+  let refuse = true;
+  let p;
+  p = await open(t, [S(1)], { api: { 'PUT /api/spotify/play': body => {
+    if (refuse) return { status: 404, body: { error: '不认识' } };
+    p.window.__spotify.play(body);
+    return { body: { ok: true } };
+  } } });
+  p.pick(0);
+  await waitFor(() => p.chat().includes('不认识'), 'reason');
+  refuse = false;
+  p.click('#btn-play');
+  await p.on('spotify', 'S1');
+  assert.equal(p.window.__spotify.players.length, 2);
+});
+
+test('asking for a song by name tries its source again', async t => {
+  const sdk = { [YT_API]: false };
+  const p = await open(t, [Y(1), N(1)], { sdk, api: {
+    'POST /api/chat': () => ({ body: { kind: 'music', query: 'Y9', autoplay: true, hits: [Y(9)], queue: [Y(9), N(1)], playId: Y(9).id } }),
+  } });
+  p.pick(0);
+  await p.on('audio', 'N1');
+  delete sdk[YT_API];
+  await p.send('来一首 youtube: Y9');
+  await p.on('youtube', 'Y9');
+});
+
+test('seeking in a YouTube song that has not started yet is kept', async t => {
+  const p = await open(t, [Y(1), Y(2)]);
+  p.pick(0);
+  await p.on('youtube', 'Y1');
+  p.click('#btn-play');
+  await settle();
+  p.yt.error(100);
+  await waitFor(() => p.title().startsWith('Y2'), 'Y2');
+  await settle();
+  for (let i = 0; i < 4; i++) {
+    p.document.querySelector('#progress-bar').dispatchEvent(new p.window.KeyboardEvent('keydown', { key: 'ArrowRight' }));
+  }
+  p.click('#btn-play');
+  await p.on('youtube', 'Y2');
+  assert.equal(p.yt.pos, 20);
+});
+
+test('pausing before YouTube was asked to play does not undo a later click in the picture', async t => {
+  const p = await open(t, [Y(1), Y(2)]);
+  p.pick(0);
+  await p.on('youtube', 'Y1');
+  p.click('#btn-play');
+  await settle();
+  p.yt.error(100);
+  await waitFor(() => p.title().startsWith('Y2'), 'Y2');
+  await p.send('暂停');
+  await settle();
+  p.yt.playVideo();
+  await p.on('youtube', 'Y2');
+  await settle();
+  assert.equal(p.state(), 'PLAYING');
+});
+
+test('why the DJ cannot speak is said once', async t => {
+  const p = await open(t, [N(1)], { api: { 'POST /api/say': () => ({ status: 500, body: { error: '没有中文语音' } }) } });
+  await p.send('你好');
+  await waitFor(() => p.chat().includes('没有中文语音'), 'reason');
+  await p.send('在吗');
+  await settle();
+  assert.equal(count(p.chat(), /没有中文语音/g), 1);
+});
+
+test('a new queue without the current song starts from its top afterwards', async t => {
+  let queue = [N(1), N(2)];
+  const p = await open(t, queue, {});
+  p.pick(0);
+  await p.on('audio', 'N1');
+  await p.app.post('/api/queue/resolve', { queries: ['P1', 'P2'] });
+  await waitFor(() => p.queue().join() === 'P1,P2', 'new queue');
+  assert.equal(p.document.querySelector('#queue li.current'), null);
+  p.finishTrack();
+  await p.on('audio', 'P1');
 });

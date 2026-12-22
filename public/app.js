@@ -113,6 +113,13 @@ function appendUser(text) {
   log.scrollTop = log.scrollHeight;
 }
 
+// 同一个原因只说一次，不然 DJ 每开口一回就报一遍
+let _sayError = '';
+function sayFailed(message) {
+  if (message !== _sayError) appendSys(`DJ 开不了口：${message}`);
+  _sayError = message;
+}
+
 // 返回是否真的有声音可放（没有 TTS 引擎时为 false）
 async function maybeSpeak(text, hasPicks) {
   if (!text || !text.trim()) return false;
@@ -123,6 +130,7 @@ async function maybeSpeak(text, hasPicks) {
       body: JSON.stringify({ text }),
     });
     const out = await r.json();
+    if (out.error) sayFailed(out.error);
     if (!out.url) return false;
     const then = hasPicks ? 'queue' : interruptedSong(); // 换之前记下进度
     for (const e of ENGINES) if (e !== audio) e.pause(); // 只是暂停：YouTube 的画面留着，等会儿接着放
@@ -154,7 +162,7 @@ function renderResult(result) {
   el.className = 'msg dj';
 
   if (result.kind === 'cmd') {
-    runCommand(result.action);
+    if (_speaker) runCommand(result.action);
     el.textContent = `→ ${result.action === 'mute' && !_muted ? 'unmute' : result.action}`;
   } else if (result.kind === 'music') {
     const hits = (result.hits || [])
@@ -185,11 +193,13 @@ function renderResult(result) {
 
   if (result.kind === 'music' && result.playId) {
     renderQueue(result.queue);
+    if (!_speaker) return;
+    _down.clear(); // 用户点名要听，再试一次
     playQueueIdx(_playlist.findIndex(x => x.id === result.playId));
   }
   if (result.kind === 'claude') {
     if (result.play?.length) renderQueue(result.play);
-    speakThenPlay(result);
+    if (_speaker) speakThenPlay(result);
   }
 }
 
@@ -331,6 +341,8 @@ function renderResolvedQueue(items) {
   _shownQueue = key;
   _playlist = items.filter(x => x.status === 'matched');
   _resolving = false;
+  // 队列换了，正在放的这首可能挪了位置，也可能不在里面了（-1，放完从头开始）
+  if (_source?.kind === 'queue') _source.idx = _playlist.findIndex(x => x.id === _source.song.id);
   const ol = $('#queue');
   ol.innerHTML = '';
   $('#queue-count').textContent = `${items.length} TRACK${items.length === 1 ? '' : 'S'}`;
@@ -350,6 +362,7 @@ function renderResolvedQueue(items) {
       li.title = '点击播放';
       li.addEventListener('click', () => {
         _down.clear(); // 用户点名要听，再试一次
+        becomeSpeaker();
         playQueueIdx(idx);
       });
     } else {
@@ -638,9 +651,41 @@ const TRANSPORT = {
 
 function runCommand(action) { TRANSPORT[action]?.(); }
 
-$('#btn-play').addEventListener('click', () => runCommand(_wantsSound ? 'pause' : 'play'));
-$('#btn-prev').addEventListener('click', () => runCommand('prev'));
-$('#btn-next').addEventListener('click', () => runCommand('next'));
+// ---- 同一个浏览器里开了几个窗口时，只有一个出声 ----
+// 出声的那个拿着锁；其它窗口照样能聊天，指令由它执行。它关掉后，下一个自动接上。
+// 在别的窗口点播放，就把锁抢过去。（手机经局域网打开时没有 locks，各放各的）
+let _speaker = !navigator.locks;
+
+function waitToSpeak(options = {}) {
+  navigator.locks.request('claudio-speaker', options, () => {
+    _speaker = true;
+    return new Promise(() => {}); // 一直拿着，直到窗口关掉或被抢走
+  }).catch(() => {
+    _speaker = false;
+    TRANSPORT.pause();
+    waitToSpeak();
+  });
+}
+
+function becomeSpeaker() {
+  if (_speaker) return;
+  _speaker = true;
+  waitToSpeak({ steal: true });
+}
+
+if (navigator.locks) {
+  waitToSpeak();
+  setTimeout(() => {
+    if (!_speaker) appendSys('另一个 Claudio 窗口在负责出声；在这里点播放，就换到这个窗口');
+  }, 500);
+}
+
+$('#btn-play').addEventListener('click', () => {
+  becomeSpeaker();
+  runCommand(_wantsSound ? 'pause' : 'play');
+});
+$('#btn-prev').addEventListener('click', () => { becomeSpeaker(); runCommand('prev'); });
+$('#btn-next').addEventListener('click', () => { becomeSpeaker(); runCommand('next'); });
 $('#btn-stop').addEventListener('click', () => {
   _startWhenReady = false;
   const id = _source?.song?.id ?? _source?.then?.id;
