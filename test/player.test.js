@@ -235,3 +235,11 @@ test('speech that fails to load still gives the music back', async t => {
   player.failLoading();
   await player.nowPlaying('A');
 });
+
+test('搜歌 says why when NetEase cannot be reached', async t => {
+  const { player } = await playingQueue(t);
+  await player.send('搜歌 offline');
+  assert.match(player.chat(), /搜索失败: getaddrinfo ENOTFOUND music\.163\.com/);
+  assert.doesNotMatch(player.chat(), /没找到/);
+  await player.nowPlaying('A');
+});

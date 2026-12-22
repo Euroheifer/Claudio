@@ -25,14 +25,22 @@ export function clearCookie() {
   state.setPref('ncm_cookie', null);
 }
 
-function call(fn, params = {}) {
-  const cookie = getCookie();
-  return fn({ ...params, ...(cookie ? { cookie } : {}) });
+// 包失败时 reject 的是 { status, body: { code, msg } }，不是 Error；
+// 统一转成 Error，调用方才拿得到 e.message
+async function callAnon(fn, params = {}) {
+  try {
+    return await fn(params);
+  } catch (e) {
+    if (e instanceof Error) throw e;
+    const { msg, message, code } = e?.body ?? {};
+    throw new Error(msg || message || `网易云返回错误 ${code ?? e?.status ?? '?'}`);
+  }
 }
 
-// 不带 cookie 的调用（登录前用）
-function callAnon(fn, params = {}) {
-  return fn(params);
+// 登录后的调用带上 cookie；登录流程本身用 callAnon
+function call(fn, params = {}) {
+  const cookie = getCookie();
+  return callAnon(fn, { ...params, ...(cookie ? { cookie } : {}) });
 }
 
 export async function status() {

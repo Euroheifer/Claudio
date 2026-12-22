@@ -95,3 +95,13 @@ test('SIGTERM stops the server while a player is connected', async t => {
   await waitFor(() => app.proc.exitCode !== null, 'server exit');
   assert.equal(app.proc.exitCode, 0);
 });
+
+test('a failed NetEase call reports the reason', async t => {
+  const app = await startApp(t);
+  assert.equal((await app.get('/api/ncm/search?q=offline')).error, 'getaddrinfo ENOTFOUND music.163.com');
+});
+
+test('a NetEase refusal without a message reports its code', async t => {
+  const app = await startApp(t);
+  assert.equal((await app.get('/api/ncm/search?q=refused')).error, '网易云返回错误 -460');
+});

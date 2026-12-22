@@ -27,6 +27,9 @@ const fakeNcm = audioBase => `
 const idOf = s => [...s].reduce((n, c) => (n * 31 + c.codePointAt(0)) % 1000003, 7);
 const locked = new Set();
 exports.search = async ({ keywords }) => {
+  // 真的包失败时 reject 的是普通对象，不是 Error
+  if (keywords === 'offline') throw { status: 502, body: { code: 502, msg: 'getaddrinfo ENOTFOUND music.163.com' }, cookie: [] };
+  if (keywords === 'refused') throw { status: 400, body: { code: -460 }, cookie: [] };
   if (keywords.includes('locked')) locked.add(String(idOf(keywords)));
   await new Promise(r => setTimeout(r, 50));
   return { status: 200, body: { result: { songs: keywords.includes('nohit') ? [] : [
