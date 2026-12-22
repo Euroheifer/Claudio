@@ -228,7 +228,7 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bord
   background: #0a0220;
 }
 .screen > * { display: block; width: 100%; height: 100%; border: 0; }
-.screen:empty { display: grid; place-items: center; }
+.has-video .screen:empty { display: grid; place-items: center; }
 .screen:empty::before { content: '正在打开 YouTube…'; font: 500 14px/1 var(--ui); color: var(--muted); }
 .has-video .player {
   grid-template-columns: minmax(0, 1fr);

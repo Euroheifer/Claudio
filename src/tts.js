@@ -158,6 +158,7 @@ async function synthWindows(text, hash) {
       ['-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(WINDOWS_SPEECH, 'utf16le').toString('base64')],
       { ...process.env, CLAUDIO_TTS_TEXT: input, CLAUDIO_TTS_OUT: part },
     );
+    if (!existsSync(part)) throw new Error('Windows 自带的语音没有出声，可以在 Settings 里改用 Fish Audio');
     await fs.rename(part, file);
   } catch (e) {
     await fs.rm(part, { force: true });
