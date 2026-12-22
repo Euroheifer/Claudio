@@ -93,7 +93,8 @@ try {
   // 页面加载完会注册 service worker，资料目录里就有它的文件
   await waitFor('the page to load in Edge', () => fs.readdirSync(path.join(data, 'browser'), { recursive: true })
     .some(f => /Service Worker.(ScriptCache|CacheStorage)/.test(f)), 60_000);
-  ok('Edge opened the page');
+  assert.match(await powershell(`(${EDGE}).CommandLine -join ' '`), /--app=http:\/\/localhost:8787\//);
+  ok('Edge opened the page, at localhost: YouTube refuses many songs at an IP address');
 
   assert.match((await chat('你好')).error ?? '', /找不到 Claude Code/);
   ok('a missing Claude Code is explained');

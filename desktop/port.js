@@ -23,12 +23,15 @@ function candidates(data) {
 }
 
 // 'free' / 'busy' / 'denied'（系统不让用，重试也没用）
-export function tryPort(port) {
-  return new Promise(resolve => {
+export async function tryPort(port) {
+  const tryHost = host => new Promise(resolve => {
     const s = net.createServer();
     s.once('error', e => resolve(e.code === 'EADDRINUSE' ? 'busy' : 'denied'));
-    s.listen(port, '127.0.0.1', () => s.close(() => resolve('free')));
+    s.listen(port, host, () => s.close(() => resolve('free')));
   });
+  const v4 = await tryHost('127.0.0.1');
+  // 窗口开的是 localhost，也可能连到 ::1。那边被别的程序占着就不能用；没有 IPv6 则不要紧
+  return v4 === 'free' && await tryHost('::1') === 'busy' ? 'busy' : v4;
 }
 
 // 占着端口的是 Claudio 就返回它的 /api/health，否则 null

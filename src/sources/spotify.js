@@ -239,7 +239,7 @@ router.use((req, res, next) => {
   const isPage = NAVIGATIONS.includes(req.path);
   let error;
   if (!isLocal(req)) {
-    error = `Spotify 只能在运行 Claudio 的电脑上用，在那台电脑上打开 http://127.0.0.1:${req.socket.localPort}`;
+    error = `Spotify 只能在运行 Claudio 的电脑上用，在那台电脑上打开 http://localhost:${req.socket.localPort}`;
   } else if (isPage ? dest !== 'document' : !['same-origin', 'none'].includes(site) || !sameOrigin(req)) {
     // 登录和回调是整页跳转（回调就是从 Spotify 跳回来的），跨站是正常的，只是不许嵌进别的页面
     error = '拒绝：请求来自别的网站';

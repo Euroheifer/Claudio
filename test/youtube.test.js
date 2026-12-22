@@ -269,3 +269,19 @@ test('youtube: only YouTube songs in the queue can be replaced', async t => {
   assert.match((await yt.app.post('/api/queue/replace', { id: a.id })).error, /not a YouTube song/);
   assert.match((await yt.app.post('/api/queue/replace', { id: 'youtube:gone' })).error, /not a YouTube song/);
 });
+
+test('youtube: when every upload found is refused, it searches in other ways before giving up', async t => {
+  const yt = await startYouTube(t, { videos: [
+    video('official', '周旋', 'Yitai Wang - Topic', 'PT3M10S'),
+    video('cover', '周旋 - 王以太（翻唱）', '小明', 'PT3M10S'),
+  ] });
+  await yt.app.post('/api/queue/resolve', { queries: ['周旋 - 王以太'] });
+  const replace = async id => (await yt.app.post('/api/queue/replace', { id: `youtube:${id}` })).id;
+  yt.videos.push(video('lyrics', '王以太 周旋 歌词版', '网友', 'PT3M10S')); // 只有换一种搜法才搜得到
+  assert.equal(await replace('official'), 'youtube:lyrics', 'an original comes before the cover');
+  assert.deepEqual(yt.calls.filter(c => c.method === 'search').map(c => c.params.q), ['周旋 - 王以太', '周旋 王以太 歌词']);
+  yt.videos.push(video('live', '王以太《周旋》现场', '音乐节', 'PT3M30S'));
+  assert.equal(await replace('lyrics'), 'youtube:live');
+  yt.fail.search = apiError(403, 'quotaExceeded', 'no more');
+  assert.equal(await replace('live'), 'youtube:cover', 'the cover is still better than nothing');
+});

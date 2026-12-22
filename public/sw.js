@@ -1,4 +1,4 @@
-const VERSION = 'claudio-shell-v16';
+const VERSION = 'claudio-shell-v17';
 const SHELL = ['/', '/index.html', '/app.js', '/engines.js', '/style.css', '/manifest.json', '/icon.svg', '/bg.webp',
   '/fonts/chakra-petch-latin-500-normal.woff2', '/fonts/chakra-petch-latin-600-normal.woff2',
   '/fonts/mr-dafoe-latin-400-normal.woff2'];

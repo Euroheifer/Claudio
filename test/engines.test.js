@@ -100,7 +100,7 @@ test('a video that may not be embedded is skipped with the reason', async t => {
   p.window.__yt.bad.vid1 = 150;
   p.pick(1);
   await p.on('youtube', 'Y2');
-  assert.match(p.chat(), /跳过「Y1」：作者不允许站外播放/);
+  assert.match(p.chat(), /跳过「Y1」：试了 1 个视频，都放不了（作者不允许站外播放/);
   assert.doesNotMatch(p.chat(), /VIP/);
   assert.deepEqual(p.plays().map(x => x.name), ['Y2', 'Y2']);
 });
@@ -127,7 +127,7 @@ test('when a video may not be played here, another upload of the same song plays
   assert.deepEqual(p.plays().map(x => x.name), ['Y2', '王以太 周旋']);
 });
 
-test('after four other uploads that do not play either, the song is skipped', async t => {
+test('other uploads are tried until none is left, then the song is skipped', async t => {
   const queue = [Y(1), Y(2)];
   const p = await open(t, queue, { api: swaps(queue, [3, 4, 5, 6, 7, 8].map(n => Y(n))) });
   p.pick(1);
@@ -135,7 +135,8 @@ test('after four other uploads that do not play either, the song is skipped', as
   for (const n of [1, 3, 4, 5, 6, 7, 8]) p.window.__yt.bad[`vid${n}`] = 150;
   p.pick(0);
   await p.on('youtube', 'Y2');
-  assert.match(p.chat(), /跳过「Y6」/);
+  assert.match(p.chat(), /跳过「Y1」：试了 7 个视频，都放不了（作者不允许站外播放/);
+  assert.doesNotMatch(p.chat(), /正在换/);
 });
 
 test('a late error or end from the previous video does not touch the new one', async t => {

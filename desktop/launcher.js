@@ -17,7 +17,8 @@ import { keepUpdated } from './update.js';
 const data = dataDir();
 const logFile = path.join(data, 'claudio.log');
 let port = 0;
-const url = () => `http://127.0.0.1:${port}/`;
+// 不能用 127.0.0.1：网页开在 IP 地址上时，YouTube 会把很多有版权的歌报成「不允许站外播放」
+const url = () => `http://localhost:${port}/`;
 
 async function handOver({ uptime }) {
   console.log(`[desktop] already running on ${port}`);
