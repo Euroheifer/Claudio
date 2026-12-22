@@ -126,7 +126,12 @@ test('youtube: "nothing found" is remembered for a day only', async t => {
 test('youtube: the cache holds 200 searches and drops the oldest, even for numeric titles', async t => {
   const yt = await startYouTube(t);
   const queries = Array.from({ length: 201 }, (_, i) => String(3000 - i));
-  await yt.app.post('/api/queue/resolve', { queries });
+  // 一批里谁先搜完不一定，所以最旧的两个单独搜；每批小一点，慢机器上也不会超时
+  for (const q of queries.slice(0, 2)) await yt.find(q);
+  for (let i = 2; i < queries.length; i += 10) {
+    await yt.app.post('/api/queue/resolve', { queries: queries.slice(i, i + 10) });
+  }
+  assert.equal(yt.count('search'), 201);
   await yt.find('2800'); // 最新的还在
   await yt.find('2999'); // 第二旧的也在
   assert.equal(yt.count('search'), 201);
